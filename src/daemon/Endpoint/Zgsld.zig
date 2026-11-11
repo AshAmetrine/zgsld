@@ -13,8 +13,8 @@ interface: Endpoint = .{ .vtable = &.{
 codec: *ipc.Codec,
 sockets: ?SocketPair = null,
 child_open: bool = false,
-read_buf: [ipc.event_buf_size]u8 = undefined,
-write_buf: [ipc.event_buf_size]u8 = undefined,
+read_buf: [4096]u8 = undefined,
+write_buf: [4096]u8 = undefined,
 reader: std.Io.File.Reader = undefined,
 writer: std.Io.File.Writer = undefined,
 fd_buf: [16]u8 = undefined,
@@ -22,7 +22,7 @@ environment: [1]Endpoint.EnvironmentVariable = undefined,
 files: [1]std.Io.File = undefined,
 
 pub const Options = struct {
-    codec: *ipc.Codec = ipc.Codec.binary,
+    codec: *ipc.Codec = &ipc.cbor.interface,
 };
 
 pub fn init(opts: Options) Zgsld {

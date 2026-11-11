@@ -26,7 +26,7 @@ pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Entry {
         }
 
         if (!in_entry) continue;
-        const sep = std.mem.indexOfScalar(u8, line, '=') orelse return error.InvalidProperty;
+        const sep = std.mem.findScalar(u8, line, '=') orelse return error.InvalidProperty;
 
         const key = std.mem.trimEnd(u8, line[0..sep], " \t");
         const value = std.mem.trimStart(u8, line[sep + 1 ..], " \t");

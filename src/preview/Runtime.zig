@@ -13,8 +13,8 @@ result: anyerror!void,
 
 const Endpoint = struct {
     file: std.Io.File,
-    read_buf: [ipc.event_buf_size]u8 = undefined,
-    write_buf: [ipc.event_buf_size]u8 = undefined,
+    read_buf: [4096]u8 = undefined,
+    write_buf: [4096]u8 = undefined,
     reader: std.Io.File.Reader,
     writer: std.Io.File.Writer,
     connection: ipc.Connection,
@@ -36,8 +36,8 @@ pub fn init(self: *Self, io: std.Io, codecs: ?preview.Codecs, opts: preview.Opti
     errdefer fds.child.close(io);
 
     const selected = codecs orelse preview.Codecs{
-        .greeter = ipc.Codec.binary,
-        .daemon = ipc.Codec.binary,
+        .greeter = &ipc.cbor.interface,
+        .daemon = &ipc.cbor.interface,
     };
     self.client.init(io, fds.child, selected.greeter);
     self.server.init(io, fds.parent, selected.daemon);

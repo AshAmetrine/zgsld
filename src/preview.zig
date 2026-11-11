@@ -2,6 +2,8 @@ const std = @import("std");
 const ipc = @import("ipc");
 const build_options = @import("build_options");
 
+const event_buf_size = 4096;
+
 pub const password_auth_steps = [_]Step{
     .challenge("Password: ", .any, .{}),
 };
@@ -46,16 +48,16 @@ pub const ExpectedResponse = union(enum) {
 
 pub const ChallengeOptions = struct {
     echo: bool = false,
-    on_failure: []const ipc.PamMessage = &.{},
+    on_failure: []const ipc.AuthMessage = &.{},
 };
 
 pub const Step = union(enum) {
     internal_error: void,
-    pam_message: ipc.PamMessage,
-    pam_challenge: struct {
-        request: ipc.PamConvRequest,
+    auth_message: ipc.AuthMessage,
+    auth_challenge: struct {
+        request: ipc.AuthPrompt,
         expected_response: ExpectedResponse,
-        on_failure: []const ipc.PamMessage = &.{},
+        on_failure: []const ipc.AuthMessage = &.{},
     },
     retry_block: struct {
         attempts: usize,
@@ -68,7 +70,7 @@ pub const Step = union(enum) {
         opts: ChallengeOptions,
     ) Step {
         return .{
-            .pam_challenge = .{
+            .auth_challenge = .{
                 .request = .{
                     .echo = opts.echo,
                     .message = msg,
@@ -90,13 +92,13 @@ pub const Step = union(enum) {
 
     pub fn info(msg: []const u8) Step {
         return .{
-            .pam_message = .info(msg),
+            .auth_message = .info(msg),
         };
     }
 
     pub fn err(msg: []const u8) Step {
         return .{
-            .pam_message = .err(msg),
+            .auth_message = .err(msg),
         };
     }
 };
@@ -109,7 +111,7 @@ const AuthState = enum {
 };
 
 const StepState = struct {
-    previous_response_buf: [ipc.event_buf_size]u8 = undefined,
+    previous_response_buf: [event_buf_size]u8 = undefined,
     previous_response_len: ?usize = null,
 
     fn previousResponse(self: *const StepState) ?[]const u8 {
@@ -132,7 +134,7 @@ const Conversation = struct {
 pub fn run(_: std.Io, connection: *ipc.Connection, options: Options) !void {
     var conversation: Conversation = .{ .conn = connection, .opts = options };
     const ctx = &conversation;
-    var event_buf: [ipc.event_buf_size]u8 = undefined;
+    var event_buf: [event_buf_size]u8 = undefined;
     var authenticated = false;
 
     while (true) {
@@ -148,7 +150,7 @@ pub fn run(_: std.Io, connection: *ipc.Connection, options: Options) !void {
                 authenticated = false;
                 try sendEvent(ctx, &.login_cancelled);
             },
-            .pam_start_auth => |auth| {
+            .start_auth => |auth| {
                 if (authenticated) {
                     return error.UnexpectedPreviewEvent;
                 }
@@ -194,7 +196,7 @@ fn runAuthSequence(
     if (auth_state == .cancelled or auth_state == .internal_error) return auth_state;
 
     if (auth_state == .failed or !expected_user_matches) {
-        try sendEvent(ctx, &.{ .pam_auth_result = .{ .ok = false } });
+        try sendEvent(ctx, &.{ .auth_result = .{ .ok = false } });
         return .failed;
     }
 
@@ -206,7 +208,7 @@ fn runAuthSequence(
     );
     if (post_auth_state == .cancelled or post_auth_state == .internal_error) return post_auth_state;
 
-    try sendEvent(ctx, &.{ .pam_auth_result = .{ .ok = post_auth_state == .ok } });
+    try sendEvent(ctx, &.{ .auth_result = .{ .ok = post_auth_state == .ok } });
 
     return post_auth_state;
 }
@@ -225,16 +227,16 @@ fn runSteps(
                 } });
                 return .internal_error;
             },
-            .pam_message => |info| {
-                try sendEvent(ctx, &.{ .pam_message = info });
+            .auth_message => |info| {
+                try sendEvent(ctx, &.{ .auth_message = info });
             },
-            .pam_challenge => |challenge| {
+            .auth_challenge => |challenge| {
                 defer std.crypto.secureZero(u8, event_buf);
-                try sendEvent(ctx, &.{ .pam_request = challenge.request });
+                try sendEvent(ctx, &.{ .auth_prompt = challenge.request });
 
                 const response = try ctx.conn.readEvent(event_buf);
                 switch (response) {
-                    .pam_response => |resp| {
+                    .auth_response => |resp| {
                         const response_matches = switch (challenge.expected_response) {
                             .value => |expected| std.mem.eql(u8, resp, expected),
                             .any => true,
@@ -292,10 +294,10 @@ fn runSteps(
 
 fn emitFailureMessages(
     ctx: *Conversation,
-    messages: []const ipc.PamMessage,
+    messages: []const ipc.AuthMessage,
 ) !void {
     for (messages) |message| {
-        try sendEvent(ctx, &.{ .pam_message = message });
+        try sendEvent(ctx, &.{ .auth_message = message });
     }
 }
 

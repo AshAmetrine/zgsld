@@ -11,8 +11,8 @@ interface: Connector = .{ .connect = connectInterface },
 process: ProcessContext,
 file: ?std.Io.File = null,
 
-read_buf: [ipc.event_buf_size]u8 = undefined,
-write_buf: [ipc.event_buf_size]u8 = undefined,
+read_buf: [4096]u8 = undefined,
+write_buf: [4096]u8 = undefined,
 reader: std.Io.File.Reader = undefined,
 writer: std.Io.File.Writer = undefined,
 

@@ -5,6 +5,8 @@ const Endpoint = @import("Endpoint.zig");
 const build_options = @import("build_options");
 const log = std.log.scoped(.zgsld);
 
+const event_buf_size = 4096;
+
 const ForwardIpcCtx = struct {
     io: std.Io,
     src: *ipc.Connection,
@@ -83,9 +85,9 @@ pub fn run(
         shutdown.requestStop(session_worker_proc, 0);
     };
 
-    var worker_rbuf: [ipc.event_buf_size]u8 = undefined;
+    var worker_rbuf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &worker_rbuf);
-    var worker_wbuf: [ipc.event_buf_size]u8 = undefined;
+    var worker_wbuf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &worker_wbuf);
     var worker_reader = worker_file.reader(io, &worker_rbuf);
     var worker_writer = worker_file.writer(io, &worker_wbuf);
@@ -116,7 +118,7 @@ pub fn run(
             worker_to_greeter_thread.join();
         }
 
-        var event_buf: [ipc.event_buf_size]u8 = undefined;
+        var event_buf: [event_buf_size]u8 = undefined;
         while (true) {
             defer std.crypto.secureZero(u8, &event_buf);
             defer std.crypto.secureZero(u8, &worker_wbuf);
@@ -139,7 +141,7 @@ pub fn run(
             };
 
             switch (event) {
-                .pam_start_auth, .login_cancel => {
+                .start_auth, .login_cancel => {
                     worker_to_greeter.mutex.lockUncancelable(io);
                     worker_to_greeter.authenticated = false;
                     worker_to_greeter.mutex.unlock(io);
@@ -177,7 +179,7 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
 }
 
 fn forwardIpcEvents(ctx: *ForwardIpcCtx) !void {
-    var event_buf: [ipc.event_buf_size]u8 = undefined;
+    var event_buf: [event_buf_size]u8 = undefined;
     while (true) {
         defer std.crypto.secureZero(u8, &event_buf);
         const event = ctx.src.readEvent(&event_buf) catch |err| switch (err) {
@@ -188,7 +190,7 @@ fn forwardIpcEvents(ctx: *ForwardIpcCtx) !void {
         ctx.mutex.lockUncancelable(ctx.io);
         defer ctx.mutex.unlock(ctx.io);
         switch (event) {
-            .pam_auth_result => |result| ctx.authenticated = result.ok,
+            .auth_result => |result| ctx.authenticated = result.ok,
             .err, .login_cancelled => ctx.authenticated = false,
             else => {},
         }

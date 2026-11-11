@@ -8,6 +8,8 @@ const signals = @import("signals.zig");
 const Runtime = @import("Runtime.zig");
 const locale = @import("locale.zig");
 
+const event_buf_size = 4096;
+
 const PamCtx = pam_conv.PamCtx;
 
 const log = std.log.scoped(.zgsld_worker);
@@ -23,11 +25,11 @@ const SessionSetup = struct {
 };
 
 pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
-    var event_buf: [ipc.event_buf_size]u8 = undefined;
+    var event_buf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &event_buf);
-    var rbuf: [ipc.event_buf_size]u8 = undefined;
+    var rbuf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &rbuf);
-    var wbuf: [ipc.event_buf_size]u8 = undefined;
+    var wbuf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &wbuf);
     var reader_impl = opts.ipc_socket.reader(runtime.io, &rbuf);
     var writer_impl = opts.ipc_socket.writer(runtime.io, &wbuf);
@@ -51,7 +53,7 @@ const Login = struct {
     service_name: [:0]const u8,
     ipc_socket: ?std.Io.File,
     ipc_conn: *ipc.Connection,
-    event_buf: *[ipc.event_buf_size]u8,
+    event_buf: *[event_buf_size]u8,
 
     fn run(self: *Login) !void {
         const ipc_writer = self.ipc_conn.transport.writer;
@@ -76,7 +78,7 @@ const Login = struct {
                     cancelled = true;
                     continue;
                 },
-                .pam_start_auth => |auth| {
+                .start_auth => |auth| {
                     var pam_ctx: PamCtx = .{
                         .ipc_conn = self.ipc_conn,
                     };
@@ -267,6 +269,6 @@ fn reportInternalError(ctx: *PamCtx, err: anyerror) !void {
 }
 
 fn writeAuthResult(pam_ctx: *PamCtx, ok: bool) !void {
-    try pam_ctx.ipc_conn.writeEvent(&.{ .pam_auth_result = .{ .ok = ok } });
+    try pam_ctx.ipc_conn.writeEvent(&.{ .auth_result = .{ .ok = ok } });
     try pam_ctx.ipc_conn.transport.writer.flush();
 }
