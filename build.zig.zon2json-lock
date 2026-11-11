@@ -14,10 +14,10 @@
     "url": "git+https://github.com/ziglibs/ini#10cfba648f709588ab2f8785f56641024c510df9",
     "hash": "sha256-TtnGZjqT6ulpI6osAJ/LcAcC4brajEK3UqUuGcsacrI="
   },
-  "zig_pam-0.2.1--cHVhn1gAADO09jEZGlPv4IdJdLlu6OCbQBwHteSzzZU": {
+  "zig_pam-0.2.1--cHVhlRfAACBSPqUl7icb8Uxp7dbzuZiPWQNelNfi85_": {
     "name": "zig_pam",
-    "url": "git+https://github.com/ashametrine/zig-pam#ffabe4f4c29b3a90cdaf4da06d58a769d848b7b2",
-    "hash": "sha256-k9j6GtwwuYkzNabC8DQOK0/f1CadiKxF26dS2zO/S8E="
+    "url": "git+https://github.com/ashametrine/zig-pam#0f9ee9944a3d955ec4a26bea137871017e2c726f",
+    "hash": "sha256-T2cyYHbyp1C6B43tliFh3ZMmW1pHxRgP+weQfOm/V/k="
   },
   "translate_c-2.0.1-Q_BUWmpOBwCIhy--up1q6cl3OlIQE86iJU8R-bZ01aPj": {
     "name": "translate_c",
@@ -28,5 +28,15 @@
     "name": "aro",
     "url": "git+https://codeberg.org/ziglang/arocc?ref=zig-0.17.x#ffddc972f7a208bd6e254c27465407270fd8b60c",
     "hash": "sha256-JLgx0heTDZvOhnFQV8bMCO3gJBB2e7dlnEfstd2M99c="
+  },
+  "goose-4.0.2-e9MzML9aBAAoACxMDD71qNLxfKFSWSNWg6wON_ODDnyR": {
+    "name": "goose",
+    "url": "git+https://github.com/luxluth/goose#d97a2cd849f8bfd9f07ad00fca896b677cc6ec50",
+    "hash": "sha256-Tf3ZC999UYaaCwLT6W60v6kiDXEy+/xYPdRY+34le+M="
+  },
+  "zbor-0.23.1-kr-CoAFxBAAtf328wkXbR5wHuPrfwNPjYcxI-Y8SRlN8": {
+    "name": "zbor",
+    "url": "https://codeberg.org/AshAmetrine/zbor/archive/ad1695d778ee3379b1d05e7315c3285343ecfc23.tar.gz",
+    "hash": "sha256-C9Xv95ZonCSZ393Vpb4nVDQsOXc12AQAgLemzbYXKcA="
   }
 }

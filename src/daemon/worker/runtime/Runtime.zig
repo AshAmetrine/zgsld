@@ -8,7 +8,7 @@ const utils = @import("user.zig");
 const Pam = @import("pam").Pam;
 const UserInfo = utils.UserInfo;
 const Vt = @import("vt").Vt;
-const Shutdown = @import("../../Shutdown.zig");
+const Connection = @import("../Connection.zig");
 
 const Session = @import("session.zig").Session;
 const X11Options = @import("session.zig").X11Options;
@@ -16,7 +16,7 @@ const Runtime = @This();
 
 allocator: std.mem.Allocator,
 io: std.Io,
-shutdown_conn: *Shutdown.Connection,
+worker_conn: *Connection,
 env_map: *const std.process.Environ.Map,
 vt: Vt,
 x11: X11Options,
@@ -68,6 +68,7 @@ pub fn startSession(
 const SpawnOpts = struct {
     session_info: ipc.SessionInfo,
     envmap: *std.process.Environ.Map,
+    inherit_files: []const std.Io.File = &.{},
     overrides: ?*std.process.Environ.Map = null,
     user_info: UserInfo,
     vt: Vt,
@@ -80,6 +81,9 @@ pub fn spawnSession(self: *const Runtime, opts: SpawnOpts) !Session {
     if (!build_options.x11_support and opts.session_info.session_type == .x11) {
         return error.X11UnsupportedBuild;
     }
+    // Worker dispatch metadata must not reach greeters, sessions, or the X server.
+    _ = opts.envmap.swapRemove("ZGSLD_WORKER_FD");
+    if (opts.overrides) |overrides| _ = overrides.swapRemove("ZGSLD_WORKER_FD");
     var xserver: if (build_options.x11_support) ?XServer else void =
         if (build_options.x11_support) null else {};
     errdefer if (build_options.x11_support) {
@@ -88,7 +92,7 @@ pub fn spawnSession(self: *const Runtime, opts: SpawnOpts) !Session {
     if (build_options.x11_support and opts.session_info.session_type == .x11) {
         xserver = try XServer.spawn(self.allocator, .{
             .io = self.io,
-            .shutdown_conn = self.shutdown_conn,
+            .worker_conn = self.worker_conn,
             .command = self.x11.command,
             .startup_timeout_seconds = self.x11.startup_timeout_seconds,
             .envmap = opts.envmap,
@@ -119,11 +123,12 @@ pub fn spawnSession(self: *const Runtime, opts: SpawnOpts) !Session {
         .home_dir = opts.envmap.get("HOME"),
         .vt = opts.vt,
         .stderr = opts.stderr,
+        .inherit_files = opts.inherit_files,
     });
     return .{
         .child = session_child,
         .tty_file = opts.tty_file,
-        .shutdown_conn = self.shutdown_conn,
+        .worker_conn = self.worker_conn,
         .x11 = xserver,
     };
 }
@@ -135,6 +140,7 @@ const SessionCommandOpts = struct {
     environ: [:null]const ?[*:0]const u8,
     vt: Vt,
     stderr: StderrMode,
+    inherit_files: []const std.Io.File = &.{},
 };
 
 fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.process.Child {
@@ -161,18 +167,26 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir = try std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{opts.home_dir orelse "/"}, 0);
 
-    const session_pid = try self.shutdown_conn.fork(.session);
+    const session_pid = try self.worker_conn.fork(.session);
     if (session_pid == 0) {
         (switch (opts.stderr) {
             .inherit => tty.redirectStdinAndStdoutToTty(tty_file.handle),
             .tty => tty.redirectStdioToTty(tty_file.handle),
         }) catch std.c._exit(1);
         if (tty_file.handle > 2) _ = std.c.close(tty_file.handle);
+        for (opts.inherit_files) |file| {
+            const flags = std.c.fcntl(file.handle, std.posix.F.GETFD, @as(c_int, 0));
+            if (flags < 0) std.c._exit(1);
+            const inherited_flags = flags & ~@as(c_int, std.posix.FD_CLOEXEC);
+            if (std.c.fcntl(file.handle, std.posix.F.SETFD, inherited_flags) < 0) {
+                std.c._exit(1);
+            }
+        }
         utils.dropPrivileges(opts.user_info, groups) catch std.c._exit(1);
         if (std.c.chdir(dir) != 0) std.c._exit(1);
         _ = std.c.execve("/bin/sh", &wrapper, opts.environ.ptr);
         std.c._exit(1);
     }
 
-    return Shutdown.Connection.childFromPid(session_pid);
+    return Connection.childFromPid(session_pid);
 }

@@ -20,10 +20,10 @@ pub const X11Config = struct {
 
 const GreeterConfig = struct {
     /// System user that runs the greeter process.
-    user: []const u8 = build_options.greeter_user,
+    user: [:0]const u8 = build_options.greeter_user,
 
     /// PAM service used to start the greeter's session.
-    service_name: ?[]const u8 = build_options.greeter_service_name,
+    service_name: ?[:0]const u8 = build_options.greeter_service_name,
 
     /// Session backend used to run the greeter process.
     session_type: ipc.SessionType = .command,
@@ -35,12 +35,12 @@ const GreeterConfig = struct {
 
 const SessionConfig = struct {
     /// PAM service used for user authentication and session management.
-    service_name: []const u8 = build_options.service_name,
+    service_name: [:0]const u8 = build_options.service_name,
 };
 
 const AutologinConfig = struct {
     /// User account to autologin. Unset/empty disables autologin.
-    user: ?[]const u8 = null,
+    user: ?[:0]const u8 = null,
 
     /// Session backend used for autologin.
     session_type: ipc.SessionType = .command,

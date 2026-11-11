@@ -1,6 +1,7 @@
 const std = @import("std");
 const ipc = @import("ipc");
 const Shutdown = @import("Shutdown.zig");
+const Endpoint = @import("Endpoint.zig");
 const build_options = @import("build_options");
 const log = std.log.scoped(.zgsld);
 
@@ -9,7 +10,7 @@ const ForwardIpcCtx = struct {
     src: *ipc.Connection,
     dst: *ipc.Connection,
     src_file: std.Io.File,
-    dst_file: std.Io.File,
+    endpoint: *Endpoint,
     mutex: std.Io.Mutex = .init,
     authenticated: bool = false,
     result: anyerror!void = {},
@@ -65,15 +66,15 @@ const ReplyWriter = struct {
     }
 };
 
-// Takes ownership of both socket files; all other arguments are borrowed.
+// All arguments are borrowed. Interrupt and join forwarding before returning.
 pub fn run(
     io: std.Io,
-    greeter_file: std.Io.File,
+    greeter_conn: *ipc.Connection,
+    endpoint: *Endpoint,
     worker_file: std.Io.File,
     shutdown: *Shutdown,
     greeter_worker_proc: *Shutdown.Worker,
     session_worker_proc: *Shutdown.Worker,
-    ipc_codec: *ipc.Codec,
 ) !void {
     // A completed handoff has already reaped the greeter. Otherwise both
     // workers belong to the aborted login attempt.
@@ -81,26 +82,14 @@ pub fn run(
         shutdown.requestStop(greeter_worker_proc, 0);
         shutdown.requestStop(session_worker_proc, 0);
     };
-    defer greeter_file.close(io);
-    defer worker_file.close(io);
 
-    var greeter_rbuf: [ipc.event_buf_size]u8 = undefined;
-    defer std.crypto.secureZero(u8, &greeter_rbuf);
-    var greeter_wbuf: [ipc.event_buf_size]u8 = undefined;
-    defer std.crypto.secureZero(u8, &greeter_wbuf);
     var worker_rbuf: [ipc.event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &worker_rbuf);
     var worker_wbuf: [ipc.event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &worker_wbuf);
-    var greeter_reader = greeter_file.reader(io, &greeter_rbuf);
-    var greeter_writer = greeter_file.writer(io, &greeter_wbuf);
     var worker_reader = worker_file.reader(io, &worker_rbuf);
     var worker_writer = worker_file.writer(io, &worker_wbuf);
 
-    var greeter_conn = ipc.Connection.init(.{
-        .reader = &greeter_reader.interface,
-        .writer = &greeter_writer.interface,
-    }, .{ .codec = ipc_codec });
     var worker_conn = ipc.Connection.init(.{
         .reader = &worker_reader.interface,
         .writer = &worker_writer.interface,
@@ -108,9 +97,9 @@ pub fn run(
     var worker_to_greeter = ForwardIpcCtx{
         .io = io,
         .src = &worker_conn,
-        .dst = &greeter_conn,
+        .dst = greeter_conn,
         .src_file = worker_file,
-        .dst_file = greeter_file,
+        .endpoint = endpoint,
     };
     var replies = ReplyWriter{ .ctx = &worker_to_greeter };
 
@@ -122,7 +111,7 @@ pub fn run(
     var session_started = false;
     {
         defer {
-            _ = std.c.shutdown(greeter_file.handle, 2);
+            endpoint.interrupt(io);
             _ = std.c.shutdown(worker_file.handle, 2);
             worker_to_greeter_thread.join();
         }
@@ -132,12 +121,17 @@ pub fn run(
             defer std.crypto.secureZero(u8, &event_buf);
             defer std.crypto.secureZero(u8, &worker_wbuf);
             defer {
-                std.crypto.secureZero(u8, greeter_rbuf[0..greeter_reader.interface.seek]);
-                std.crypto.secureZero(u8, greeter_rbuf[greeter_reader.interface.end..]);
+                const reader = greeter_conn.transport.reader;
+                std.crypto.secureZero(u8, reader.buffer[0..reader.seek]);
+                std.crypto.secureZero(u8, reader.buffer[reader.end..]);
             }
             const read_result = blk: {
                 defer replies.unlock();
-                break :blk ipc_codec.readEvent(&greeter_reader.interface, &replies.writer, &event_buf);
+                break :blk greeter_conn.codec.readEvent(
+                    greeter_conn.transport.reader,
+                    &replies.writer,
+                    &event_buf,
+                );
             };
             const event = read_result catch |err| switch (err) {
                 error.EndOfStream => break,
@@ -177,7 +171,7 @@ pub fn run(
 fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
     defer {
         _ = std.c.shutdown(ctx.src_file.handle, 2);
-        _ = std.c.shutdown(ctx.dst_file.handle, 2);
+        ctx.endpoint.interrupt(ctx.io);
     }
     ctx.result = forwardIpcEvents(ctx);
 }

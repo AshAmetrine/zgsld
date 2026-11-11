@@ -1,6 +1,6 @@
 const std = @import("std");
 const signals = @import("../../signals.zig");
-const Shutdown = @import("../../../../Shutdown.zig");
+const Connection = @import("../../../Connection.zig");
 const DisplayPipe = @This();
 
 read_file: std.Io.File,
@@ -34,7 +34,7 @@ pub fn prepareChild(self: *const DisplayPipe) void {
 pub fn wait(
     self: *const DisplayPipe,
     io: std.Io,
-    shutdown_conn: *const Shutdown.Connection,
+    worker_conn: *const Connection,
     display: u8,
     timeout_seconds: u32,
 ) !void {
@@ -46,7 +46,7 @@ pub fn wait(
     var used: usize = 0;
     var fds = [_]std.c.pollfd{
         .{ .fd = self.read_file.handle, .events = std.c.POLL.IN, .revents = 0 },
-        .{ .fd = shutdown_conn.file.handle, .events = 0, .revents = 0 },
+        .{ .fd = worker_conn.file.handle, .events = 0, .revents = 0 },
     };
     while (true) {
         if (signals.shutdownRequested()) return error.Shutdown;

@@ -25,6 +25,10 @@
             .url = "git+https://github.com/luxluth/goose#d97a2cd849f8bfd9f07ad00fca896b677cc6ec50",
             .hash = "goose-4.0.2-e9MzML9aBAAoACxMDD71qNLxfKFSWSNWg6wON_ODDnyR",
         },
+        .zbor = .{
+            .url = "https://codeberg.org/AshAmetrine/zbor/archive/ad1695d778ee3379b1d05e7315c3285343ecfc23.tar.gz",
+            .hash = "zbor-0.23.1-kr-CoAFxBAAtf328wkXbR5wHuPrfwNPjYcxI-Y8SRlN8",
+        },
     },
     .paths = .{
         "build.zig",

@@ -31,9 +31,21 @@ pub fn build(b: *std.Build) !void {
     const build_options = b.addOptions();
     build_options.addOption(bool, "embed_daemon", embed_daemon);
     build_options.addOption([]const u8, "version", version_str);
-    build_options.addOption([]const u8, "service_name", service_name);
-    build_options.addOption([]const u8, "greeter_user", greeter_user);
-    build_options.addOption(?[]const u8, "greeter_service_name", greeter_service_name);
+    build_options.addOption(
+        [:0]const u8,
+        "service_name",
+        try b.allocator.dupeSentinel(u8, service_name, 0),
+    );
+    build_options.addOption(
+        [:0]const u8,
+        "greeter_user",
+        try b.allocator.dupeSentinel(u8, greeter_user, 0),
+    );
+    build_options.addOption(
+        ?[:0]const u8,
+        "greeter_service_name",
+        if (greeter_service_name) |name| try b.allocator.dupeSentinel(u8, name, 0) else null,
+    );
     build_options.addOption(bool, "x11_support", x11_support);
     build_options.addOption([]const u8, "x11_cmd", x11_cmd);
     const build_options_mod = build_options.createModule();
@@ -53,6 +65,10 @@ pub fn build(b: *std.Build) !void {
         },
     });
 
+    const zbor = b.dependency("zbor", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("zbor");
     const ipc_mod = b.addModule("ipc", .{
         .root_source_file = b.path("src/ipc.zig"),
         .target = target,
@@ -88,6 +104,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "vt", .module = vt_mod },
             .{ .name = "common", .module = common },
             .{ .name = "preview", .module = preview },
+            .{ .name = "zbor", .module = zbor },
         },
     };
     const daemon = b.addModule("daemon", daemon_options);

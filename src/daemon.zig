@@ -1,9 +1,11 @@
 const std = @import("std");
 pub const ipc = @import("ipc");
 pub const preview = @import("preview");
+pub const Endpoint = @import("daemon/Endpoint.zig");
 pub const ProcessContext = @import("common").ProcessContext;
 const SocketPair = @import("common").SocketPair;
 const worker = @import("daemon/worker.zig");
+const WorkerConfig = @import("daemon/worker/WorkerConfig.zig");
 const Shutdown = @import("daemon/Shutdown.zig");
 const relay = @import("daemon/relay.zig");
 const log = std.log.scoped(.zgsld);
@@ -14,11 +16,11 @@ const SpawnedWorkers = struct {
     session: *Shutdown.Worker,
     greeter: *Shutdown.Worker,
     session_file: std.Io.File,
-    greeter_file: std.Io.File,
 };
 
 pub const RunOptions = struct {
-    ipc_codec: *ipc.Codec = ipc.Codec.binary,
+    /// Borrowed for the duration of run. The endpoint must remain at a stable address.
+    endpoint: ?*Endpoint = null,
     config: Config,
 };
 
@@ -26,7 +28,7 @@ pub const RunOptions = struct {
 /// Call this before anything else in `main`.
 /// Continue normal startup if it returns false. Otherwise, return from `main`.
 pub fn runWorkerIfRequested(process: ProcessContext) !bool {
-    const opts = try worker.runtime.parseArgs(process.args) orelse return false;
+    const opts = try worker.runtime.parseEnv(process.environ_map) orelse return false;
     try worker.runtime.run(process.gpa, process.io, process.environ_map, opts);
     return true;
 }
@@ -61,43 +63,54 @@ fn runSessions(
         return error.X11UnsupportedBuild;
     }
 
-    if (!try userExists(opts.config.greeter.user)) {
+    if (!userExists(opts.config.greeter.user)) {
         log.err("Greeter user not found: {s}", .{opts.config.greeter.user});
         return error.GreeterUserNotFound;
     }
 
     try opts.config.vt.normalize(process.io);
 
-    if (try shouldRunAutologin(opts.config)) {
+    if (shouldRunAutologin(opts.config)) {
         defer opts.config.vt.normalize(process.io) catch {};
         if (Shutdown.shutdownRequested()) return;
         try runAutologin(process, exe_path, opts.config, shutdown);
         if (Shutdown.shutdownRequested()) return;
     }
 
+    var default_endpoint = Endpoint.Zgsld.init(.{});
+    defer default_endpoint.deinit(process.io);
+    const endpoint = opts.endpoint orelse &default_endpoint.interface;
+
     while (true) {
         defer opts.config.vt.normalize(process.io) catch {};
         if (Shutdown.shutdownRequested()) return;
 
-        const spawned = try spawnWorkers(process, exe_path, opts.config, shutdown);
-        defer {
-            shutdown.requestStop(spawned.greeter, 0);
-            shutdown.requestStop(spawned.session, 0);
-            shutdown.stop(spawned.greeter);
-            shutdown.stop(spawned.session);
-        }
+        const session_worker = blk: {
+            const launch = try endpoint.prepare(process.io);
+            defer endpoint.close(process.io);
+            shutdown.setEndpoint(endpoint);
+            defer shutdown.setEndpoint(null);
 
-        try relay.run(
-            process.io,
-            spawned.greeter_file,
-            spawned.session_file,
-            shutdown,
-            spawned.greeter,
-            spawned.session,
-            opts.ipc_codec,
-        );
-        try shutdown.waitChecked(spawned.greeter);
-        shutdown.waitChecked(spawned.session) catch |err| switch (err) {
+            const spawned = try spawnWorkers(process, exe_path, opts.config, shutdown, launch);
+            defer spawned.session_file.close(process.io);
+            errdefer shutdown.stop(spawned.session);
+            defer shutdown.stop(spawned.greeter);
+
+            var connection = try endpoint.connect(process.io);
+            try relay.run(
+                process.io,
+                &connection,
+                endpoint,
+                spawned.session_file,
+                shutdown,
+                spawned.greeter,
+                spawned.session,
+            );
+            try shutdown.waitChecked(spawned.greeter);
+            break :blk spawned.session;
+        };
+        defer shutdown.stop(session_worker);
+        shutdown.waitChecked(session_worker) catch |err| switch (err) {
             error.WorkerError => {
                 if (Shutdown.shutdownRequested()) return;
                 log.err("Session worker failed; returning to greeter", .{});
@@ -112,50 +125,76 @@ fn spawnWorkers(
     exe_path: []const u8,
     config: Config,
     shutdown: *Shutdown,
+    launch: Endpoint.Launch,
 ) !SpawnedWorkers {
-    const session_socks = try SocketPair.init(.{});
+    const session_socks = try SocketPair.init();
     errdefer session_socks.parent.close(process.io);
-    const session_proc = try spawnWorker(process, exe_path, config, shutdown, .user, session_socks);
+    const session_proc = try spawnWorker(process, exe_path, config, shutdown, .{
+        .session_class = .user,
+        .ipc_socks = session_socks,
+    });
     errdefer shutdown.stop(session_proc);
 
-    const greeter_socks = try SocketPair.init(.{});
-    errdefer greeter_socks.parent.close(process.io);
-    const greeter_proc = try spawnWorker(process, exe_path, config, shutdown, .greeter, greeter_socks);
+    const greeter_proc = try spawnWorker(process, exe_path, config, shutdown, .{
+        .session_class = .greeter,
+        .greeter_launch = launch,
+    });
     return .{
         .session = session_proc,
         .greeter = greeter_proc,
         .session_file = session_socks.parent,
-        .greeter_file = greeter_socks.parent,
     };
 }
+
+const WorkerOptions = struct {
+    session_class: WorkerConfig.Session.Class,
+    ipc_socks: ?SocketPair = null,
+    greeter_launch: ?Endpoint.Launch = null,
+};
 
 fn spawnWorker(
     process: ProcessContext,
     exe_path: []const u8,
     config: Config,
     shutdown: *Shutdown,
-    session_class: worker.process.SessionClass,
-    ipc_socks: ?SocketPair,
+    opts: WorkerOptions,
 ) !*Shutdown.Worker {
-    defer if (ipc_socks) |socks| socks.child.close(process.io);
-    const control = try SocketPair.init(.{ .mode = .seqpacket });
-    defer control.child.close(process.io);
-    errdefer control.parent.close(process.io);
-    var proc = try worker.process.spawn(.{
-        .allocator = process.gpa,
-        .io = process.io,
-        .env_map = process.environ_map,
-        .worker_path = exe_path,
-        .config = config,
-        .session_class = session_class,
-        .ipc_file = if (ipc_socks) |socks| socks.child else null,
-        .control_file = control.child,
-    });
-    errdefer {
-        std.posix.kill(proc.id.?, .KILL) catch {};
-        _ = proc.wait(process.io) catch {};
-    }
-    return shutdown.addWorker(proc, control.parent, if (ipc_socks) |socks| socks.parent else null);
+    defer if (opts.ipc_socks) |socks| socks.child.close(process.io);
+    const worker_config = try WorkerConfig.init(
+        config,
+        opts.session_class,
+        if (opts.ipc_socks) |socks| socks.child else null,
+        opts.greeter_launch,
+    );
+    const spawned = blk: {
+        const sockets = try SocketPair.init();
+        defer sockets.child.close(process.io);
+        errdefer sockets.parent.close(process.io);
+        var proc = try worker.process.spawn(.{
+            .allocator = process.gpa,
+            .io = process.io,
+            .env_map = process.environ_map,
+            .worker_path = exe_path,
+            .worker_config = &worker_config,
+            .worker_file = sockets.child,
+        });
+        errdefer {
+            std.posix.kill(proc.id.?, .KILL) catch {};
+            _ = proc.wait(process.io) catch {};
+        }
+        break :blk try shutdown.addWorker(
+            proc,
+            sockets.parent,
+            if (opts.ipc_socks) |socks| socks.parent else null,
+        );
+    };
+    errdefer shutdown.stop(spawned);
+    worker_config.send(process.gpa, spawned.socket, Shutdown.shutdownRequested) catch |err| {
+        // Release a worker waiting for an incomplete startup before reaping it.
+        _ = std.c.shutdown(spawned.socket, std.c.SHUT.WR);
+        return err;
+    };
+    return spawned;
 }
 
 fn runAutologin(
@@ -194,7 +233,9 @@ fn runAutologin(
     if (Shutdown.shutdownRequested()) return;
 
     log.debug("Spawning Autologin worker...", .{});
-    const autologin_proc = try spawnWorker(process, exe_path, config, shutdown, .autologin, null);
+    const autologin_proc = try spawnWorker(process, exe_path, config, shutdown, .{
+        .session_class = .autologin,
+    });
     defer shutdown.stop(autologin_proc);
 
     shutdown.waitChecked(autologin_proc) catch |err| {
@@ -229,7 +270,7 @@ fn clearAutologinCountdown(io: std.Io, tty_file: *std.Io.File) void {
     tty_file.writeStreamingAll(io, "\r\x1b[K") catch return;
 }
 
-fn shouldRunAutologin(config: Config) !bool {
+fn shouldRunAutologin(config: Config) bool {
     const autologin = config.autologin;
     const autologin_user = autologin.user orelse return false;
     if (autologin_user.len == 0) return false;
@@ -239,7 +280,7 @@ fn shouldRunAutologin(config: Config) !bool {
         return false;
     }
 
-    if (!try userExists(autologin_user)) {
+    if (!userExists(autologin_user)) {
         log.warn("Autologin user not found: {s}; starting greeter instead", .{autologin_user});
         return false;
     }
@@ -256,8 +297,6 @@ fn shouldRunAutologin(config: Config) !bool {
     return true;
 }
 
-fn userExists(user: []const u8) !bool {
-    var user_buf: [64]u8 = undefined;
-    const user_z = try std.fmt.bufPrintSentinel(&user_buf, "{s}", .{user}, 0);
-    return std.c.getpwnam(user_z) != null;
+fn userExists(user: [:0]const u8) bool {
+    return std.c.getpwnam(user) != null;
 }

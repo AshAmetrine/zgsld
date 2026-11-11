@@ -1,6 +1,7 @@
 const std = @import("std");
-pub const Connection = @import("Shutdown/Connection.zig");
+const Connection = @import("worker/Connection.zig");
 const Shutdown = @This();
+const Endpoint = @import("Endpoint.zig");
 const fd_utils = @import("common").fd;
 const log = std.log.scoped(.zgsld);
 const handled_signals = [_]std.posix.SIG{ .TERM, .INT, .HUP, .QUIT, .ALRM };
@@ -17,6 +18,7 @@ previous: [handled_signals.len]std.posix.Sigaction,
 mutex: std.Io.Mutex = .init,
 thread: ?std.Thread = null,
 stopped: bool = false,
+endpoint: ?*Endpoint = null,
 workers: [2]Worker = .{ .{}, .{} },
 
 const Phase = union(enum) {
@@ -32,6 +34,7 @@ pub const Worker = struct {
     process: std.process.Child = undefined,
     pid: ?std.posix.pid_t = null,
     socket: std.posix.fd_t = -1,
+    reader: Connection.Reader = .{},
     ipc: ?std.posix.fd_t = null,
     connected: bool = false,
     generation: usize = 0,
@@ -67,12 +70,13 @@ pub const Worker = struct {
             self.arm(control, .grace, grace_seconds);
             return;
         }
-        self.cancel();
+        self.cancel(control);
         self.stopChild(control, .session);
     }
 
-    fn cancel(self: *Worker) void {
-        if (self.ipc) |fd| _ = std.c.shutdown(fd, 2);
+    fn cancel(self: *Worker, control: *Shutdown) void {
+        if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        if (self.ipc) |fd| _ = std.c.shutdown(fd, std.c.SHUT.RDWR);
         if (self.pid) |pid| std.posix.kill(pid, .TERM) catch {};
     }
 
@@ -81,7 +85,7 @@ pub const Worker = struct {
         switch (self.phase) {
             .running => self.beginStop(control, 0),
             .grace => if (role == .session) {
-                self.cancel();
+                self.cancel(control);
                 self.stopChild(control, .session);
             },
             .term, .kill => |current| if (role == current) self.stopChild(control, current),
@@ -99,7 +103,7 @@ pub const Worker = struct {
         self.deadline = null;
         switch (self.phase) {
             .grace => {
-                self.cancel();
+                self.cancel(control);
                 self.stopChild(control, .session);
             },
             .term => |role| {
@@ -120,7 +124,8 @@ pub const Worker = struct {
 
     fn disconnected(self: *Worker, control: *Shutdown) void {
         self.connected = false;
-        _ = std.c.shutdown(self.socket, 2);
+        if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        _ = std.c.shutdown(self.socket, std.c.SHUT.RDWR);
         self.killChildren();
         self.arm(control, .cleanup, cleanup_seconds);
     }
@@ -148,7 +153,7 @@ pub const Worker = struct {
 
     fn drain(self: *Worker, control: *Shutdown) void {
         while (self.connected) {
-            const packet = Connection.receive(self.socket, true) catch |err| {
+            const packet = self.reader.receive(self.socket, true) catch |err| {
                 if (err == error.WouldBlock) return;
                 log.err("Worker process notification failed: {s}", .{@errorName(err)});
                 self.disconnected(control);
@@ -246,6 +251,16 @@ pub fn addWorker(
     return error.TooManyWorkers;
 }
 
+// The mutex also waits for in-flight interruption callbacks before unregistering.
+pub fn setEndpoint(self: *Shutdown, endpoint: ?*Endpoint) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    self.endpoint = endpoint;
+    if (shutdownRequested()) {
+        if (endpoint) |active| active.interrupt(self.io);
+    }
+}
+
 pub fn shutdownRequested() bool {
     return shutdown_requested.load(.seq_cst);
 }
@@ -300,6 +315,9 @@ fn run(self: *Shutdown) void {
             self.mutex.unlock(self.io);
             return;
         }
+        if (shutdownRequested()) {
+            if (self.endpoint) |endpoint| endpoint.interrupt(self.io);
+        }
         const now = std.Io.Clock.awake.now(self.io);
         var next: ?std.Io.Timestamp = null;
         var fds: [3]std.c.pollfd = undefined;
@@ -335,6 +353,7 @@ fn run(self: *Shutdown) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         if (rc < 0) {
+            if (self.endpoint) |endpoint| endpoint.interrupt(self.io);
             for (&self.workers) |*worker| {
                 const pid = worker.pid orelse continue;
                 worker.killChildren();

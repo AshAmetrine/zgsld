@@ -7,16 +7,16 @@ const tty = @import("../tty.zig");
 
 const xauth = @import("xauth.zig");
 const XServer = @This();
-const Shutdown = @import("../../../Shutdown.zig");
+const Connection = @import("../../Connection.zig");
 
 child: std.process.Child,
-shutdown_conn: *Shutdown.Connection,
+worker_conn: *Connection,
 xauth_path: [:0]const u8,
 allocator: std.mem.Allocator,
 
 pub const Options = struct {
     io: std.Io,
-    shutdown_conn: *Shutdown.Connection,
+    worker_conn: *Connection,
     command: []const u8,
     startup_timeout_seconds: u32,
     envmap: *std.process.Environ.Map,
@@ -90,7 +90,7 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
     const groups = try utils.getGroups(allocator, opts.user);
     defer allocator.free(groups);
 
-    const pid = try opts.shutdown_conn.fork(.x11);
+    const pid = try opts.worker_conn.fork(.x11);
     if (pid == 0) {
         ready.prepareChild();
         tty.redirectStdinToTty(tty_file.handle) catch std.c._exit(1);
@@ -102,26 +102,26 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
 
     ready.closeWriter(opts.io);
 
-    var server = Shutdown.Connection.childFromPid(pid);
-    errdefer opts.shutdown_conn.stop(&server, .x11);
+    var server = Connection.childFromPid(pid);
+    errdefer opts.worker_conn.stop(&server, .x11);
 
-    const ready_result = ready.wait(opts.io, opts.shutdown_conn, display_num, opts.startup_timeout_seconds);
+    const ready_result = ready.wait(opts.io, opts.worker_conn, display_num, opts.startup_timeout_seconds);
     if (hasExited(pid)) {
         server.id = null;
-        try opts.shutdown_conn.exited(.x11);
+        try opts.worker_conn.exited(.x11);
         return error.XServerExited;
     }
     try ready_result;
     return .{
         .child = server,
-        .shutdown_conn = opts.shutdown_conn,
+        .worker_conn = opts.worker_conn,
         .xauth_path = xauth_path_z,
         .allocator = allocator,
     };
 }
 
 pub fn deinit(self: *XServer, io: std.Io) void {
-    self.shutdown_conn.stop(&self.child, .x11);
+    self.worker_conn.stop(&self.child, .x11);
     std.Io.Dir.deleteFileAbsolute(io, self.xauth_path) catch {};
     self.allocator.free(self.xauth_path);
     self.* = undefined;
