@@ -5,14 +5,14 @@ pub fn openVtControlDevice(io: std.Io) !std.Io.File {
     return std.Io.Dir.openFileAbsolute(io, "/dev/console", .{ .mode = .read_write });
 }
 
-pub fn getTtyDevicePath(buf: *[std.fs.max_path_bytes]u8, target_vt: u8) ![:0]const u8 {
+pub fn getTtyDevicePath(buf: *[std.Io.Dir.max_path_bytes]u8, target_vt: u8) ![:0]const u8 {
     if (target_vt == 0) return error.InvalidTty;
 
-    return std.fmt.bufPrintSentinel(buf, "/dev/ttyv{x}", .{target_vt - 1}, 0);
+    return std.mem.printSentinel(buf, "/dev/ttyv{x}", .{target_vt - 1}, 0);
 }
 
 pub fn activate(io: std.Io, vt_num: u8) !void {
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty_path = try getTtyDevicePath(&path_buf, vt_num);
     // FreeBSD requires the target VT to remain open while switching to it.
     var tty_file = try std.Io.Dir.openFileAbsolute(io, tty_path, .{ .mode = .read_write });

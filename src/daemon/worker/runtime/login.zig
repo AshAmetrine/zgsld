@@ -129,7 +129,7 @@ const Login = struct {
         });
         errdefer pam.deinit();
 
-        var tty_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const tty_path = try self.runtime.vt.resolveTtyDevicePath(self.runtime.io, &tty_path_buf);
         try pam.setItem(.tty, tty_path);
         return pam;
@@ -190,7 +190,7 @@ const Login = struct {
     ) !session_mod.Session {
         log.debug("Starting session...", .{});
         const session_vt = self.runtime.resolveSessionVt(info.session_type);
-        var tty_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const tty_path = try session_vt.resolveTtyDevicePath(self.runtime.io, &tty_path_buf);
         try pam.setItem(.tty, tty_path);
         const tty_file = try session_vt.openSessionTty(self.runtime.io);

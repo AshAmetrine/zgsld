@@ -70,14 +70,14 @@ fn createWorkerEnv(opts: SpawnOpts) !std.process.Environ.Map {
     if (vt == .unmanaged) {
         if (vt_num) |number| {
             var vt_buf: [3]u8 = undefined;
-            const value = try std.fmt.bufPrint(&vt_buf, "{d}", .{number});
+            const value = try std.mem.print(&vt_buf, "{d}", .{number});
             try worker_envmap.put("XDG_VTNR", value);
         }
     }
     var fd_buf: [16]u8 = undefined;
     try worker_envmap.put(
         "ZGSLD_WORKER_FD",
-        try std.fmt.bufPrint(&fd_buf, "{d}", .{opts.worker_file.handle}),
+        try std.mem.print(&fd_buf, "{d}", .{opts.worker_file.handle}),
     );
     return worker_envmap;
 }

@@ -74,7 +74,7 @@ fn resolveXauthDir(
 ) !XauthRootDir {
     if (runtime_dir_opt) |runtime_dir_raw| {
         const runtime_dir = std.mem.trimEnd(u8, runtime_dir_raw, "/");
-        if (runtime_dir.len != 0 and std.fs.path.isAbsolute(runtime_dir)) {
+        if (runtime_dir.len != 0 and std.Io.Dir.path.isAbsolute(runtime_dir)) {
             if (std.Io.Dir.openDirAbsolute(io, runtime_dir, .{ .follow_symlinks = false })) |dir| {
                 const metadata = getDirMetadata(dir) catch {
                     dir.close(io);
@@ -99,11 +99,11 @@ fn resolveXauthDir(
     defer base.close(io);
 
     var user_dir_name_buf: [32]u8 = undefined;
-    const user_dir_name = try std.fmt.bufPrint(&user_dir_name_buf, "{d}", .{uid});
+    const user_dir_name = try std.mem.print(&user_dir_name_buf, "{d}", .{uid});
     var user_dir = try ensureOwnedDirAt(base, io, user_dir_name, @fromBackingInt(@intCast(0o700)), uid, gid);
     errdefer user_dir.close(io);
 
-    const user_dir_path = try std.fmt.bufPrint(user_dir_buf, "{s}/{s}", .{ base_dir, user_dir_name });
+    const user_dir_path = try std.mem.print(user_dir_buf, "{s}/{s}", .{ base_dir, user_dir_name });
     return .{
         .path = user_dir_path,
         .dir = user_dir,
@@ -124,7 +124,7 @@ fn createUniqueXauthFile(
     gid: std.posix.gid_t,
     runtime_dir: ?[]const u8,
 ) !CreatedXauthFile {
-    var base_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var base_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var xauth_dir = try resolveXauthDir(io, uid, gid, &base_buf, runtime_dir);
     defer xauth_dir.dir.close(io);
 
@@ -132,8 +132,8 @@ fn createUniqueXauthFile(
         var raw: [3]u8 = undefined;
         try io.randomSecure(&raw);
         const id = std.fmt.bytesToHex(&raw, .lower);
-        const xauthority = try std.fmt.bufPrint(path_buf, "{s}/Xauthority-{s}", .{ xauth_dir.path, id });
-        const file_name = std.fs.path.basename(xauthority);
+        const xauthority = try std.mem.print(path_buf, "{s}/Xauthority-{s}", .{ xauth_dir.path, id });
+        const file_name = std.Io.Dir.path.basename(xauthority);
 
         const file = xauth_dir.dir.createFile(io, file_name, .{
             .permissions = @fromBackingInt(@intCast(0o600)),

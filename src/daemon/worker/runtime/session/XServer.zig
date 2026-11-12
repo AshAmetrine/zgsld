@@ -27,10 +27,10 @@ pub const Options = struct {
 pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
     const display_num = try findFreeDisplay(opts.io);
     var display_buf: [5]u8 = undefined;
-    const display = try std.fmt.bufPrintSentinel(&display_buf, ":{d}", .{display_num}, 0);
+    const display = try std.mem.printSentinel(&display_buf, ":{d}", .{display_num}, 0);
     try opts.envmap.put("DISPLAY", display);
 
-    var xauth_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var xauth_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const xauth_path = try xauth.createXauthEntry(
         opts.io,
         &xauth_buf,
@@ -51,12 +51,11 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
 
     var vt_buf: [6]u8 = undefined;
     const vt: ?[:0]const u8 = if (opts.vt.ttyNumber(opts.io)) |vt_num|
-        try std.fmt.bufPrintSentinel(&vt_buf, "vt{d}", .{vt_num}, 0)
+        try std.mem.printSentinel(&vt_buf, "vt{d}", .{vt_num}, 0)
     else
         null;
 
-    const shell_cmd_z = try std.fmt.allocPrintSentinel(
-        startup_allocator,
+    const shell_cmd_z = try startup_allocator.printSentinel(
         "exec {s} \"$@\"",
         .{opts.command},
         0,
@@ -65,7 +64,7 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
     var ready = try DisplayPipe.init();
     defer ready.deinit(opts.io);
     var display_fd_buf: [16]u8 = undefined;
-    const display_fd = try std.fmt.bufPrintSentinel(
+    const display_fd = try std.mem.printSentinel(
         &display_fd_buf,
         "{d}",
         .{ready.write_file.?.handle},
@@ -130,7 +129,7 @@ pub fn deinit(self: *XServer, io: std.Io) void {
 fn findFreeDisplay(io: std.Io) !u8 {
     for (0..200) |display| {
         var lock_buf: [15]u8 = undefined;
-        const lock_path = try std.fmt.bufPrint(&lock_buf, "/tmp/.X{d}-lock", .{display});
+        const lock_path = try std.mem.print(&lock_buf, "/tmp/.X{d}-lock", .{display});
         std.Io.Dir.accessAbsolute(io, lock_path, .{}) catch |err| switch (err) {
             error.FileNotFound => return @intCast(display),
             error.AccessDenied, error.PermissionDenied => {},

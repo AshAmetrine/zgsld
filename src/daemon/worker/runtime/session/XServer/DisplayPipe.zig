@@ -41,7 +41,7 @@ pub fn wait(
     std.debug.assert(self.write_file == null);
     const deadline = std.Io.Clock.awake.now(io).addDuration(.fromSeconds(timeout_seconds));
     var expected_buf: [4]u8 = undefined;
-    const expected = try std.fmt.bufPrint(&expected_buf, "{d}\n", .{display});
+    const expected = try std.mem.print(&expected_buf, "{d}\n", .{display});
     var response: [4]u8 = undefined;
     var used: usize = 0;
     var fds = [_]std.c.pollfd{

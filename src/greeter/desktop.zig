@@ -13,7 +13,7 @@ pub const Iterator = struct {
         while (try self.it.next(io)) |entry| {
             switch (entry.kind) {
                 .file, .sym_link => {
-                    const ext = std.fs.path.extension(entry.name);
+                    const ext = std.Io.Dir.path.extension(entry.name);
                     if (std.mem.eql(u8, ext, ".desktop")) return entry.name;
                 },
                 else => continue,

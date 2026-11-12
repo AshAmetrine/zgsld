@@ -164,8 +164,8 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
     defer tty_file.close(self.io);
     const groups = try utils.getGroups(self.allocator, opts.user_info);
     defer self.allocator.free(groups);
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = try std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{opts.home_dir orelse "/"}, 0);
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try std.mem.printSentinel(&dir_buf, "{s}", .{opts.home_dir orelse "/"}, 0);
 
     const session_pid = try self.worker_conn.fork(.session);
     if (session_pid == 0) {

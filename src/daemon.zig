@@ -34,7 +34,7 @@ pub fn runWorkerIfRequested(process: ProcessContext) !bool {
 }
 
 pub fn run(process: ProcessContext, opts: RunOptions) !void {
-    var exe_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var exe_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const exe_path_len = try std.process.executablePath(process.io, &exe_path_buf);
     const exe_path = exe_path_buf[0..exe_path_len];
 
@@ -258,7 +258,7 @@ fn waitAutologinCountdown(io: std.Io, watcher: *Config.Vt.InputWatcher, timeout_
 
 fn writeAutologinCountdown(io: std.Io, tty_file: *std.Io.File, remaining_seconds: u64) void {
     var buf: [128]u8 = undefined;
-    const msg = std.fmt.bufPrint(
+    const msg = std.mem.print(
         &buf,
         "\rLaunching session in {d}... (Press any key to interrupt)\x1b[K",
         .{remaining_seconds},

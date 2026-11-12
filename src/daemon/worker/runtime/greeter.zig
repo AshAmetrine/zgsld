@@ -22,7 +22,7 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
         var tty_file = try session_vt.openSessionTty(runtime.io);
         errdefer if (tty_file.handle > 2) tty_file.close(runtime.io);
 
-        var tty_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const tty_path = try session_vt.resolveTtyDevicePath(runtime.io, &tty_path_buf);
         try pam.setItem(.tty, tty_path);
 

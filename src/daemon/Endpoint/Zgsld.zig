@@ -41,7 +41,7 @@ fn prepare(interface: *Endpoint, io: std.Io) !Endpoint.Launch {
     errdefer sockets.child.close(io);
     self.environment[0] = .{
         .name = "ZGSLD_SOCK",
-        .value = try std.fmt.bufPrint(&self.fd_buf, "{d}", .{sockets.child.handle}),
+        .value = try std.mem.print(&self.fd_buf, "{d}", .{sockets.child.handle}),
     };
     self.files[0] = sockets.child;
     self.reader = sockets.parent.reader(io, &self.read_buf);

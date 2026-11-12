@@ -15,7 +15,7 @@ pub const Options = struct {
 pub fn defaultUserFilter(user: Passwd) bool {
     if (user.uid < 500) return false;
 
-    const shell_name = std.fs.path.basename(user.shell);
+    const shell_name = std.Io.Dir.path.basename(user.shell);
     for ([_][]const u8{ "false", "nologin" }) |shell| {
         if (std.mem.eql(u8, shell_name, shell)) return false;
     }
@@ -83,10 +83,10 @@ pub fn getUsersLeaky(allocator: std.mem.Allocator, io: std.Io, opts: Options) ![
 }
 
 fn getAvatarPath(io: std.Io, allocator: std.mem.Allocator, home: []const u8) !?[]const u8 {
-    if (!std.fs.path.isAbsolute(home)) return null;
+    if (!std.Io.Dir.path.isAbsolute(home)) return null;
 
     for ([_][]const u8{ ".face", ".face.icon" }) |filename| {
-        const path = try std.fs.path.join(allocator, &.{ home, filename });
+        const path = try std.Io.Dir.path.join(allocator, &.{ home, filename });
         std.Io.Dir.accessAbsolute(io, path, .{ .read = true }) catch |err| {
             allocator.free(path);
             switch (err) {
@@ -116,7 +116,7 @@ test "get avatar path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const size = try tmp.dir.realPath(io, &buf);
     const home = buf[0..size];
 
@@ -128,7 +128,7 @@ test "get avatar path" {
     const avatar_path = try getAvatarPath(io, allocator, home);
     defer allocator.free(avatar_path.?);
 
-    const expected = try std.fs.path.join(allocator, &.{ home, ".face" });
+    const expected = try std.Io.Dir.path.join(allocator, &.{ home, ".face" });
     defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, avatar_path.?);
 }

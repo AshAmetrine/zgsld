@@ -176,8 +176,8 @@ pub fn build(b: *std.Build) !void {
     // ZGSLD CLI
     if (!is_top_level) return;
 
-    const clap = b.lazyDependency("clap", .{ .target = target, .optimize = optimize }) orelse return;
-    const zigini = b.lazyDependency("zigini", .{ .target = target, .optimize = optimize }) orelse return;
+    const clap = try b.dependencyLazy("clap", .{ .target = target, .optimize = optimize });
+    const zigini = try b.dependencyLazy("zigini", .{ .target = target, .optimize = optimize });
 
     const exe = b.addExecutable(.{
         .name = "zgsld",

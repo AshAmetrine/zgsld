@@ -34,12 +34,12 @@ pub const Vt = union(enum) {
         return switch (self) {
             .number => |vt_num| vt_num,
             .current => queryCurrentTtyNumber(io) catch blk: {
-                var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+                var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
                 const tty_path = getInheritedTtyDevicePath(&path_buf) catch break :blk null;
                 break :blk platform.parseTtyNumberFromPath(tty_path) catch null;
             },
             .unmanaged => blk: {
-                var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+                var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
                 const tty_path = getInheritedTtyDevicePath(&path_buf) catch break :blk null;
                 break :blk platform.parseTtyNumberFromPath(tty_path) catch null;
             },
@@ -62,7 +62,7 @@ pub const Vt = union(enum) {
     }
 
     pub fn openDevice(self: Vt, io: std.Io, mode: std.Io.Dir.OpenFileOptions.Mode) !std.Io.File {
-        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const tty_path = try self.resolveTtyDevicePath(io, &path_buf);
         return std.Io.Dir.openFileAbsolute(io, tty_path, .{ .mode = mode });
     }
@@ -70,7 +70,7 @@ pub const Vt = union(enum) {
     pub fn resolveTtyDevicePath(
         self: Vt,
         io: std.Io,
-        buf: *[std.fs.max_path_bytes]u8,
+        buf: *[std.Io.Dir.max_path_bytes]u8,
     ) ![:0]const u8 {
         switch (self) {
             .number => |vt_num| {
@@ -209,7 +209,7 @@ fn tcsetattr(fd: std.posix.fd_t, termios: c.struct_termios) std.posix.TermiosSet
     }
 }
 
-fn getInheritedTtyDevicePath(buf: *[std.fs.max_path_bytes]u8) ![:0]const u8 {
+fn getInheritedTtyDevicePath(buf: *[std.Io.Dir.max_path_bytes]u8) ![:0]const u8 {
     const inherited_fds = [_]std.posix.fd_t{
         std.posix.STDIN_FILENO,
         std.posix.STDOUT_FILENO,
@@ -225,7 +225,7 @@ fn getInheritedTtyDevicePath(buf: *[std.fs.max_path_bytes]u8) ![:0]const u8 {
     return error.NoInheritedTty;
 }
 
-fn ttyPathFromFd(fd: std.posix.fd_t, buf: *[std.fs.max_path_bytes]u8) ![:0]const u8 {
+fn ttyPathFromFd(fd: std.posix.fd_t, buf: *[std.Io.Dir.max_path_bytes]u8) ![:0]const u8 {
     const rc = ttyname_r(fd, @ptrCast(buf), buf.len);
     if (rc != 0) return std.posix.unexpectedErrno(@fromBackingInt(@intCast(rc)));
 

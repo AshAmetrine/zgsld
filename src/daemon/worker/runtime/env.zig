@@ -42,7 +42,7 @@ pub fn preparePamSessionEnv(
     const vt_num = vt.ttyNumber(io);
     if (vt_num) |number| {
         var vt_buf: [3]u8 = undefined;
-        const vt_value = try std.fmt.bufPrint(&vt_buf, "{d}", .{number});
+        const vt_value = try std.mem.print(&vt_buf, "{d}", .{number});
         try pam.putEnvAlloc("XDG_VTNR", vt_value);
     }
 

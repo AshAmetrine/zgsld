@@ -19,7 +19,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
 
     const session_vt = runtime.resolveSessionVt(opts.info.session_type);
 
-    var tty_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty_path = try session_vt.resolveTtyDevicePath(runtime.io, &tty_path_buf);
     try pam.setItem(.tty, tty_path);
     try pam.accountMgmt(.{});

@@ -42,9 +42,9 @@ pub fn parseTtyNumberFromPath(tty_path: []const u8) !u8 {
     return tty_number;
 }
 
-pub fn getTtyDevicePath(buf: *[std.fs.max_path_bytes]u8, target_vt: u8) ![:0]const u8 {
+pub fn getTtyDevicePath(buf: *[std.Io.Dir.max_path_bytes]u8, target_vt: u8) ![:0]const u8 {
     if (target_vt == 0) return error.InvalidTty;
-    return std.fmt.bufPrintSentinel(buf, "/dev/tty{d}", .{target_vt}, 0);
+    return std.mem.printSentinel(buf, "/dev/tty{d}", .{target_vt}, 0);
 }
 
 pub fn setTextMode(fd: std.posix.fd_t) !void {
