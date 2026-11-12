@@ -3,6 +3,7 @@
 const std = @import("std");
 
 pub const cbor = @import("ipc/cbor.zig");
+pub const StreamConnection = @import("ipc/StreamConnection.zig");
 
 /// Session type chosen by the greeter after authentication succeeds.
 pub const SessionType = enum(u8) {
@@ -118,7 +119,8 @@ pub const Codec = struct {
         writeEvent: *const fn (*Codec, *std.Io.Writer, *const Event) anyerror!void,
     };
 
-    /// Reads an event. The codec can use the writer to send protocol replies.
+    /// Reads an event. Returned data may borrow event_buf or codec-owned storage,
+    /// but must not borrow the stream buffers. The codec may send protocol replies.
     /// Any replies must be flushed before reading more data or returning an event.
     pub fn readEvent(
         self: *Codec,
@@ -139,28 +141,48 @@ pub const Transport = struct {
     writer: *std.Io.Writer,
 };
 
-/// IPC event encoding and decoding over borrowed streams.
+/// An event channel shared by greeters and daemon endpoints.
+/// Keep its storage alive until close and all interruption callers have finished.
+/// One read and one write may run concurrently. Stop all I/O before closing.
 pub const Connection = struct {
-    const Self = @This();
+    vtable: *const VTable,
+    mutex: std.Io.Mutex = .init,
+    closed: bool = false,
 
-    transport: Transport,
-    codec: *Codec = &cbor.interface,
-
-    pub const Options = struct {
-        codec: *Codec = &cbor.interface,
+    pub const VTable = struct {
+        readEvent: *const fn (*Connection, std.Io, []u8) anyerror!Event,
+        writeEvent: *const fn (*Connection, std.Io, *const Event) anyerror!void,
+        interrupt: *const fn (*Connection, std.Io) void,
+        close: *const fn (*Connection, std.Io) void,
     };
 
-    /// The transport streams, their backing storage, and codec must outlive the connection.
-    pub fn init(transport: Transport, opts: Options) Self {
-        return .{ .transport = transport, .codec = opts.codec };
+    /// Returned data remains valid until the next read or close.
+    /// Implementations must erase credential storage when it is no longer needed.
+    pub fn readEvent(self: *Connection, io: std.Io, event_buf: []u8) !Event {
+        return self.vtable.readEvent(self, io, event_buf);
     }
 
-    /// Reads an event using a reader and writer for this connection.
-    pub fn readEvent(self: *Self, event_buf: []u8) !Event {
-        return self.codec.readEvent(self.transport.reader, self.transport.writer, event_buf);
+    /// Sends a complete event, including flushing any buffered output.
+    /// Borrowed event data is consumed before returning. Close on I/O failure.
+    pub fn writeEvent(self: *Connection, io: std.Io, event: *const Event) !void {
+        return self.vtable.writeEvent(self, io, event);
     }
 
-    pub fn writeEvent(self: *Self, event: *const Event) !void {
-        return self.codec.writeEvent(self.transport.writer, event);
+    /// Unblocks I/O without releasing resources. Safe concurrently with close.
+    /// The callback must be thread-safe, idempotent, and must not wait for I/O.
+    pub fn interrupt(self: *Connection, io: std.Io) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (!self.closed) self.vtable.interrupt(self, io);
+    }
+
+    /// Releases resources once, after readers and writers have finished.
+    /// The callback must not reenter lifecycle operations or free connection storage.
+    pub fn close(self: *Connection, io: std.Io) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.closed) return;
+        self.closed = true;
+        self.vtable.close(self, io);
     }
 };

@@ -28,47 +28,38 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     var event_buf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &event_buf);
     var rbuf: [event_buf_size]u8 = undefined;
-    defer std.crypto.secureZero(u8, &rbuf);
     var wbuf: [event_buf_size]u8 = undefined;
-    defer std.crypto.secureZero(u8, &wbuf);
-    var reader_impl = opts.ipc_socket.reader(runtime.io, &rbuf);
-    var writer_impl = opts.ipc_socket.writer(runtime.io, &wbuf);
-    var connection = ipc.Connection.init(.{
-        .reader = &reader_impl.interface,
-        .writer = &writer_impl.interface,
-    }, .{});
+    var connection: ipc.StreamConnection = undefined;
+    connection.initSocket(runtime.io, opts.ipc_socket, &rbuf, &wbuf, .{});
     var login: Login = .{
         .runtime = runtime,
         .service_name = opts.service_name,
-        .ipc_socket = opts.ipc_socket,
-        .ipc_conn = &connection,
+        .ipc_conn = &connection.interface,
         .event_buf = &event_buf,
     };
-    defer login.closeIpc();
+    defer connection.interface.close(runtime.io);
     try login.run();
 }
 
 const Login = struct {
     runtime: *const Runtime,
     service_name: [:0]const u8,
-    ipc_socket: ?std.Io.File,
     ipc_conn: *ipc.Connection,
     event_buf: *[event_buf_size]u8,
 
     fn run(self: *Login) !void {
-        const ipc_writer = self.ipc_conn.transport.writer;
         var cancelled = false;
 
         while (true) {
             defer std.crypto.secureZero(u8, self.event_buf);
             // Confirm cleanup has finished after login_cancel.
             if (cancelled) {
-                try self.ipc_conn.writeEvent(&.login_cancelled);
-                try ipc_writer.flush();
+                try self.ipc_conn.writeEvent(self.runtime.io, &.login_cancelled);
                 cancelled = false;
             }
             log.debug("Waiting for event", .{});
-            const event = self.ipc_conn.readEvent(self.event_buf) catch |err| switch (err) {
+            const read_result = self.ipc_conn.readEvent(self.runtime.io, self.event_buf);
+            const event = read_result catch |err| switch (err) {
                 error.EndOfStream => return,
                 else => return err,
             };
@@ -81,6 +72,7 @@ const Login = struct {
                 .start_auth => |auth| {
                     var pam_ctx: PamCtx = .{
                         .ipc_conn = self.ipc_conn,
+                        .io = self.runtime.io,
                     };
 
                     const conv_state: Pam(PamCtx).ConvState = .{
@@ -145,7 +137,7 @@ const Login = struct {
             };
             defer session_setup.env.deinit();
             if (signals.shutdownRequested()) return .finished;
-            self.closeIpc();
+            self.ipc_conn.close(self.runtime.io);
             break :blk try self.startSession(pam, session_setup.info, &session_setup.env);
         };
         defer session.deinit(self.runtime.io);
@@ -160,7 +152,7 @@ const Login = struct {
         errdefer session_envmap.deinit();
 
         while (true) {
-            const session_event = try self.ipc_conn.readEvent(self.event_buf);
+            const session_event = try self.ipc_conn.readEvent(self.runtime.io, self.event_buf);
             switch (session_event) {
                 .login_cancel => {
                     log.debug("Login cancelled before session start", .{});
@@ -202,12 +194,6 @@ const Login = struct {
             .vt = session_vt,
             .tty_file = tty_file,
         });
-    }
-
-    fn closeIpc(self: *Login) void {
-        const socket = self.ipc_socket orelse return;
-        socket.close(self.runtime.io);
-        self.ipc_socket = null;
     }
 };
 
@@ -262,13 +248,11 @@ fn checkPamResult(ctx: *const PamCtx, result: PamError!void) !void {
 
 fn reportInternalError(ctx: *PamCtx, err: anyerror) !void {
     log.err("Authentication internal error: {s}", .{@errorName(err)});
-    try ctx.ipc_conn.writeEvent(&.{ .err = .{
+    try ctx.ipc_conn.writeEvent(ctx.io, &.{ .err = .{
         .code = .internal_error,
     } });
-    try ctx.ipc_conn.transport.writer.flush();
 }
 
 fn writeAuthResult(pam_ctx: *PamCtx, ok: bool) !void {
-    try pam_ctx.ipc_conn.writeEvent(&.{ .auth_result = .{ .ok = ok } });
-    try pam_ctx.ipc_conn.transport.writer.flush();
+    try pam_ctx.ipc_conn.writeEvent(pam_ctx.io, &.{ .auth_result = .{ .ok = ok } });
 }

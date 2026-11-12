@@ -12,12 +12,6 @@ const log = std.log.scoped(.zgsld);
 pub const Config = @import("common").Config;
 const build_options = @import("build_options");
 
-const SpawnedWorkers = struct {
-    session: *Shutdown.Worker,
-    greeter: *Shutdown.Worker,
-    session_file: std.Io.File,
-};
-
 pub const RunOptions = struct {
     /// Borrowed for the duration of run. The endpoint must remain at a stable address.
     endpoint: ?*Endpoint = null,
@@ -88,26 +82,48 @@ fn runSessions(
         const session_worker = blk: {
             const launch = try endpoint.prepare(process.io);
             defer endpoint.close(process.io);
-            shutdown.setEndpoint(endpoint);
-            defer shutdown.setEndpoint(null);
+            const greeter_worker = try spawnWorker(process, exe_path, opts.config, shutdown, .{
+                .session_class = .greeter,
+                .greeter_launch = launch,
+            });
+            defer shutdown.stop(greeter_worker);
+            shutdown.setEndpoint(endpoint, greeter_worker);
+            defer shutdown.setEndpoint(null, null);
 
-            const spawned = try spawnWorkers(process, exe_path, opts.config, shutdown, launch);
-            defer spawned.session_file.close(process.io);
-            errdefer shutdown.stop(spawned.session);
-            defer shutdown.stop(spawned.greeter);
+            while (true) {
+                if (Shutdown.shutdownRequested()) return;
+                const connection = try endpoint.connect(process.io) orelse
+                    return error.GreeterError;
 
-            var connection = try endpoint.connect(process.io);
-            try relay.run(
-                process.io,
-                &connection,
-                endpoint,
-                spawned.session_file,
-                shutdown,
-                spawned.greeter,
-                spawned.session,
-            );
-            try shutdown.waitChecked(spawned.greeter);
-            break :blk spawned.session;
+                const session_socks = try SocketPair.init();
+                var read_buf: [4096]u8 = undefined;
+                var write_buf: [4096]u8 = undefined;
+                var worker_connection: ipc.StreamConnection = undefined;
+                worker_connection.initSocket(
+                    process.io,
+                    session_socks.parent,
+                    &read_buf,
+                    &write_buf,
+                    .{},
+                );
+                defer worker_connection.interface.close(process.io);
+                const session = try spawnWorker(process, exe_path, opts.config, shutdown, .{
+                    .session_class = .user,
+                    .ipc_socks = session_socks,
+                });
+                errdefer shutdown.stop(session);
+
+                switch (try relay.run(
+                    process.io,
+                    connection,
+                    &worker_connection.interface,
+                    shutdown,
+                    greeter_worker,
+                )) {
+                    .disconnected => shutdown.stop(session),
+                    .session_started => break :blk session,
+                }
+            }
         };
         defer shutdown.stop(session_worker);
         shutdown.waitChecked(session_worker) catch |err| switch (err) {
@@ -118,32 +134,6 @@ fn runSessions(
             else => return err,
         };
     }
-}
-
-fn spawnWorkers(
-    process: ProcessContext,
-    exe_path: []const u8,
-    config: Config,
-    shutdown: *Shutdown,
-    launch: Endpoint.Launch,
-) !SpawnedWorkers {
-    const session_socks = try SocketPair.init();
-    errdefer session_socks.parent.close(process.io);
-    const session_proc = try spawnWorker(process, exe_path, config, shutdown, .{
-        .session_class = .user,
-        .ipc_socks = session_socks,
-    });
-    errdefer shutdown.stop(session_proc);
-
-    const greeter_proc = try spawnWorker(process, exe_path, config, shutdown, .{
-        .session_class = .greeter,
-        .greeter_launch = launch,
-    });
-    return .{
-        .session = session_proc,
-        .greeter = greeter_proc,
-        .session_file = session_socks.parent,
-    };
 }
 
 const WorkerOptions = struct {

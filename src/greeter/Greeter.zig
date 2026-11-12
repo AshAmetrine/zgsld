@@ -92,9 +92,8 @@ pub fn run(self: Self, opts: RunOptions) !void {
 
     var connector = Connector.Zgsld.init(self.process);
     defer connector.deinit();
-    if (try connector.connect()) |transport| {
-        var connection = ipc.Connection.init(transport, .{});
-        return self.vtable.run(self.greeterContext(&connection));
+    if (try connector.connect()) |connection| {
+        return self.vtable.run(self.greeterContext(connection));
     }
 
     if (build_options.embed_daemon) {
@@ -116,7 +115,7 @@ pub fn runPreview(self: Self, opts: PreviewOptions) !void {
     try runtime.init(self.process.io, opts.codecs, opts.preview);
     defer runtime.deinit();
 
-    try self.vtable.run(self.greeterContext(&runtime.client.connection));
+    try self.vtable.run(self.greeterContext(&runtime.client.socket.interface));
 
     try runtime.closeAndJoin();
 }

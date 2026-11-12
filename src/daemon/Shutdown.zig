@@ -19,6 +19,7 @@ mutex: std.Io.Mutex = .init,
 thread: ?std.Thread = null,
 stopped: bool = false,
 endpoint: ?*Endpoint = null,
+endpoint_worker: ?*Worker = null,
 workers: [2]Worker = .{ .{}, .{} },
 
 const Phase = union(enum) {
@@ -75,7 +76,9 @@ pub const Worker = struct {
     }
 
     fn cancel(self: *Worker, control: *Shutdown) void {
-        if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        if (control.endpoint_worker == self) {
+            if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        }
         if (self.ipc) |fd| _ = std.c.shutdown(fd, std.c.SHUT.RDWR);
         if (self.pid) |pid| std.posix.kill(pid, .TERM) catch {};
     }
@@ -124,7 +127,9 @@ pub const Worker = struct {
 
     fn disconnected(self: *Worker, control: *Shutdown) void {
         self.connected = false;
-        if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        if (control.endpoint_worker == self) {
+            if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        }
         _ = std.c.shutdown(self.socket, std.c.SHUT.RDWR);
         self.killChildren();
         self.arm(control, .cleanup, cleanup_seconds);
@@ -252,11 +257,16 @@ pub fn addWorker(
 }
 
 // The mutex also waits for in-flight interruption callbacks before unregistering.
-pub fn setEndpoint(self: *Shutdown, endpoint: ?*Endpoint) void {
+pub fn setEndpoint(self: *Shutdown, endpoint: ?*Endpoint, greeter: ?*Worker) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     self.endpoint = endpoint;
-    if (shutdownRequested()) {
+    self.endpoint_worker = greeter;
+    const greeter_stopped = if (greeter) |worker|
+        worker.phase != .running or !worker.connected
+    else
+        false;
+    if (shutdownRequested() or greeter_stopped) {
         if (endpoint) |active| active.interrupt(self.io);
     }
 }

@@ -5,6 +5,7 @@ const ipc = @import("ipc");
 const event_buf_size = 4096;
 
 pub const PamCtx = struct {
+    io: std.Io,
     cancelled: bool = false,
     conv_error: ?anyerror = null,
     ipc_conn: *ipc.Connection,
@@ -24,8 +25,6 @@ pub fn loginConv(
 }
 
 fn runConversation(msgs: PamMessages, ctx: *PamCtx) !void {
-    const ipc_writer = ctx.ipc_conn.transport.writer;
-
     var ipc_buf: [event_buf_size]u8 = undefined;
     defer std.crypto.secureZero(u8, &ipc_buf);
 
@@ -34,21 +33,14 @@ fn runConversation(msgs: PamMessages, ctx: *PamCtx) !void {
         switch (msg) {
             .prompt_echo_off, .prompt_echo_on => |m| {
                 defer std.crypto.secureZero(u8, &ipc_buf);
-                defer {
-                    // Keep unread events while erasing consumed IPC data.
-                    const reader = ctx.ipc_conn.transport.reader;
-                    std.crypto.secureZero(u8, reader.buffer[0..reader.seek]);
-                    std.crypto.secureZero(u8, reader.buffer[reader.end..]);
-                }
-                try ctx.ipc_conn.writeEvent(&.{
+                try ctx.ipc_conn.writeEvent(ctx.io, &.{
                     .auth_prompt = .{
                         .echo = msg == .prompt_echo_on,
                         .message = m.message,
                     },
                 });
-                try ipc_writer.flush();
 
-                const event = try ctx.ipc_conn.readEvent(&ipc_buf);
+                const event = try ctx.ipc_conn.readEvent(ctx.io, &ipc_buf);
                 switch (event) {
                     .auth_response => |resp_bytes| {
                         try m.respond(resp_bytes);
@@ -61,13 +53,12 @@ fn runConversation(msgs: PamMessages, ctx: *PamCtx) !void {
                 }
             },
             .text_info, .error_msg => |m| {
-                try ctx.ipc_conn.writeEvent(&.{
+                try ctx.ipc_conn.writeEvent(ctx.io, &.{
                     .auth_message = .{
                         .is_error = msg == .error_msg,
                         .message = m,
                     },
                 });
-                try ipc_writer.flush();
             },
         }
     }

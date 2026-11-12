@@ -127,19 +127,20 @@ const StepState = struct {
 };
 
 const Conversation = struct {
+    io: std.Io,
     conn: *ipc.Connection,
     opts: Options,
 };
 
-pub fn run(_: std.Io, connection: *ipc.Connection, options: Options) !void {
-    var conversation: Conversation = .{ .conn = connection, .opts = options };
+pub fn run(io: std.Io, connection: *ipc.Connection, options: Options) !void {
+    var conversation: Conversation = .{ .io = io, .conn = connection, .opts = options };
     const ctx = &conversation;
     var event_buf: [event_buf_size]u8 = undefined;
     var authenticated = false;
 
     while (true) {
         defer std.crypto.secureZero(u8, &event_buf);
-        const read_result = ctx.conn.readEvent(&event_buf);
+        const read_result = ctx.conn.readEvent(ctx.io, &event_buf);
         const event = read_result catch |err| switch (err) {
             error.EndOfStream => return,
             else => return err,
@@ -148,7 +149,7 @@ pub fn run(_: std.Io, connection: *ipc.Connection, options: Options) !void {
         switch (event) {
             .login_cancel => {
                 authenticated = false;
-                try sendEvent(ctx, &.login_cancelled);
+                try ctx.conn.writeEvent(ctx.io, &.login_cancelled);
             },
             .start_auth => |auth| {
                 if (authenticated) {
@@ -156,7 +157,7 @@ pub fn run(_: std.Io, connection: *ipc.Connection, options: Options) !void {
                 }
                 const state = try runAuthSequence(ctx, auth.user, &event_buf);
                 authenticated = state == .ok;
-                if (state == .cancelled) try sendEvent(ctx, &.login_cancelled);
+                if (state == .cancelled) try ctx.conn.writeEvent(ctx.io, &.login_cancelled);
             },
             .set_session_env => {
                 if (!authenticated) return error.UnexpectedPreviewEvent;
@@ -164,10 +165,10 @@ pub fn run(_: std.Io, connection: *ipc.Connection, options: Options) !void {
             .start_session => |info| {
                 if (!authenticated) return error.UnexpectedPreviewEvent;
                 info.validate(build_options.x11_support) catch {
-                    try sendEvent(ctx, &.{ .err = .{ .code = .invalid_request } });
+                    try ctx.conn.writeEvent(ctx.io, &.{ .err = .{ .code = .invalid_request } });
                     continue;
                 };
-                try sendEvent(ctx, &.session_accepted);
+                try ctx.conn.writeEvent(ctx.io, &.session_accepted);
                 return;
             },
             else => return error.UnexpectedPreviewEvent,
@@ -196,7 +197,7 @@ fn runAuthSequence(
     if (auth_state == .cancelled or auth_state == .internal_error) return auth_state;
 
     if (auth_state == .failed or !expected_user_matches) {
-        try sendEvent(ctx, &.{ .auth_result = .{ .ok = false } });
+        try ctx.conn.writeEvent(ctx.io, &.{ .auth_result = .{ .ok = false } });
         return .failed;
     }
 
@@ -208,7 +209,7 @@ fn runAuthSequence(
     );
     if (post_auth_state == .cancelled or post_auth_state == .internal_error) return post_auth_state;
 
-    try sendEvent(ctx, &.{ .auth_result = .{ .ok = post_auth_state == .ok } });
+    try ctx.conn.writeEvent(ctx.io, &.{ .auth_result = .{ .ok = post_auth_state == .ok } });
 
     return post_auth_state;
 }
@@ -222,19 +223,19 @@ fn runSteps(
     for (steps) |step| {
         switch (step) {
             .internal_error => {
-                try sendEvent(ctx, &.{ .err = .{
+                try ctx.conn.writeEvent(ctx.io, &.{ .err = .{
                     .code = .internal_error,
                 } });
                 return .internal_error;
             },
             .auth_message => |info| {
-                try sendEvent(ctx, &.{ .auth_message = info });
+                try ctx.conn.writeEvent(ctx.io, &.{ .auth_message = info });
             },
             .auth_challenge => |challenge| {
                 defer std.crypto.secureZero(u8, event_buf);
-                try sendEvent(ctx, &.{ .auth_prompt = challenge.request });
+                try ctx.conn.writeEvent(ctx.io, &.{ .auth_prompt = challenge.request });
 
-                const response = try ctx.conn.readEvent(event_buf);
+                const response = try ctx.conn.readEvent(ctx.io, event_buf);
                 switch (response) {
                     .auth_response => |resp| {
                         const response_matches = switch (challenge.expected_response) {
@@ -297,14 +298,6 @@ fn emitFailureMessages(
     messages: []const ipc.AuthMessage,
 ) !void {
     for (messages) |message| {
-        try sendEvent(ctx, &.{ .auth_message = message });
+        try ctx.conn.writeEvent(ctx.io, &.{ .auth_message = message });
     }
-}
-
-fn sendEvent(
-    ctx: *Conversation,
-    event: *const ipc.Event,
-) !void {
-    try ctx.conn.writeEvent(event);
-    try ctx.conn.transport.writer.flush();
 }

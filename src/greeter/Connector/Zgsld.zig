@@ -9,26 +9,23 @@ const Zgsld = @This();
 interface: Connector = .{ .connect = connectInterface },
 
 process: ProcessContext,
-file: ?std.Io.File = null,
+initialized: bool = false,
 
 read_buf: [4096]u8 = undefined,
 write_buf: [4096]u8 = undefined,
-reader: std.Io.File.Reader = undefined,
-writer: std.Io.File.Writer = undefined,
+client: ipc.StreamConnection = undefined,
 
 pub fn init(process: ProcessContext) Zgsld {
     return .{ .process = process };
 }
 
 pub fn deinit(self: *Zgsld) void {
-    if (self.file) |file| file.close(self.process.io);
-    self.file = null;
-    std.crypto.secureZero(u8, &self.read_buf);
-    std.crypto.secureZero(u8, &self.write_buf);
+    if (self.initialized) self.client.interface.close(self.process.io);
+    self.initialized = false;
 }
 
-pub fn connect(self: *Zgsld) !?ipc.Transport {
-    if (self.file == null) {
+pub fn connect(self: *Zgsld) !?*ipc.Connection {
+    if (!self.initialized) {
         const socket = self.process.environ_map.get("ZGSLD_SOCK") orelse
             return null;
         const fd = try std.fmt.parseInt(std.posix.fd_t, socket, 10);
@@ -39,18 +36,14 @@ pub fn connect(self: *Zgsld) !?ipc.Transport {
         errdefer file.close(self.process.io);
         try fd_utils.setCloseOnExec(fd);
 
-        self.reader = file.reader(self.process.io, &self.read_buf);
-        self.writer = file.writer(self.process.io, &self.write_buf);
-        self.file = file;
+        self.client.initSocket(self.process.io, file, &self.read_buf, &self.write_buf, .{});
+        self.initialized = true;
     }
 
-    return .{
-        .reader = &self.reader.interface,
-        .writer = &self.writer.interface,
-    };
+    return &self.client.interface;
 }
 
-fn connectInterface(interface: *Connector) !ipc.Transport {
+fn connectInterface(interface: *Connector, _: std.Io) !*ipc.Connection {
     const self: *Zgsld = @fieldParentPtr("interface", interface);
     return (try self.connect()) orelse error.MissingZgsldSock;
 }
