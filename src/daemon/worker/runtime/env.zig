@@ -1,69 +1,11 @@
 const builtin = @import("builtin");
 const std = @import("std");
-const Pam = @import("pam").Pam;
 const UserInfo = @import("user.zig").UserInfo;
-const Vt = @import("vt").Vt;
-
-pub fn preparePamUserEnv(
-    comptime T: type,
-    pam: *Pam(T),
-    session_envmap: *std.process.Environ.Map,
-) !void {
-    for ([_][]const u8{ "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE" }) |key| {
-        if (session_envmap.get(key)) |value| {
-            try pam.putEnvAlloc(key, value);
-        }
-    }
-}
-
-pub fn applyPamEnv(
-    comptime T: type,
-    pam: *Pam(T),
-    session_envmap: *std.process.Environ.Map,
-    io: std.Io,
-    vt: Vt,
-) !void {
-    // Add pam env list to the envmap (overwrites)
-    try pam.addEnvListToMap(session_envmap);
-    if (vt == .unmanaged and vt.ttyNumber(io) == null) {
-        _ = session_envmap.swapRemove("XDG_SEAT");
-        _ = session_envmap.swapRemove("XDG_VTNR");
-    }
-}
-
-pub fn preparePamSessionEnv(
-    comptime T: type,
-    pam: *Pam(T),
-    io: std.Io,
-    host_env_map: *const std.process.Environ.Map,
-    vt: Vt,
-    comptime session_class: enum { greeter, user },
-) !void {
-    const vt_num = vt.ttyNumber(io);
-    if (vt_num) |number| {
-        var vt_buf: [3]u8 = undefined;
-        const vt_value = try std.mem.print(&vt_buf, "{d}", .{number});
-        try pam.putEnvAlloc("XDG_VTNR", vt_value);
-    }
-
-    if (vt != .unmanaged or vt_num != null) {
-        if (host_env_map.get("XDG_SEAT")) |seat| {
-            try pam.putEnvAlloc("XDG_SEAT", seat);
-        } else {
-            try pam.putEnv("XDG_SEAT=seat0");
-        }
-    }
-
-    try pam.putEnv("XDG_SESSION_CLASS=" ++ @tagName(session_class));
-}
 
 pub fn applyUserEnv(
-    comptime T: type,
-    pam: *Pam(T),
+    user: [:0]const u8,
     session_envmap: *std.process.Environ.Map,
 ) !UserInfo {
-    // PAM modules can change the account during authentication or session setup.
-    const user = try pam.getItem(.user) orelse return error.PamUserUnavailable;
     if (user.len == 0) return error.PamUserUnavailable;
     const pw = std.c.getpwnam(user) orelse return error.UserUnknown;
 

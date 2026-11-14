@@ -1,6 +1,8 @@
 const std = @import("std");
 pub const ipc = @import("ipc");
 pub const preview = @import("preview");
+pub const Auth = @import("auth");
+pub const NativeAuth = @import("native_auth").Backend;
 pub const Endpoint = @import("daemon/Endpoint.zig");
 pub const ProcessContext = @import("common").ProcessContext;
 const SocketPair = @import("common").SocketPair;

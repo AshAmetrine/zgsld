@@ -1,0 +1,43 @@
+const std = @import("std");
+const ipc = @import("ipc");
+const Auth = @import("../../Auth.zig");
+const IpcConversation = @This();
+
+io: std.Io,
+connection: *ipc.Connection,
+failure: ?anyerror = null,
+
+pub fn interface(self: *IpcConversation) Auth.Conversation {
+    return .{ .ctx = self, .prompt = prompt, .message = message };
+}
+
+fn prompt(ctx: *anyopaque, request: ipc.AuthPrompt, response_buf: []u8) ![]const u8 {
+    const self: *IpcConversation = @ptrCast(@alignCast(ctx));
+    return self.requestResponse(request, response_buf) catch |err| {
+        if (err != error.AuthCancelled) self.failure = err;
+        return err;
+    };
+}
+
+fn requestResponse(self: *IpcConversation, request: ipc.AuthPrompt, buf: []u8) ![]const u8 {
+    try self.connection.writeEvent(self.io, &.{ .auth_prompt = request });
+    const event = try self.connection.readEvent(self.io, buf);
+    return switch (event) {
+        .auth_response => |response| blk: {
+            if (response.len > buf.len) return error.BufferTooSmall;
+            // Codecs may return codec-owned strings; the conversation returns caller storage.
+            @memmove(buf[0..response.len], response);
+            break :blk buf[0..response.len];
+        },
+        .login_cancel => error.AuthCancelled,
+        else => error.UnexpectedEvent,
+    };
+}
+
+fn message(ctx: *anyopaque, info: ipc.AuthMessage) !void {
+    const self: *IpcConversation = @ptrCast(@alignCast(ctx));
+    self.connection.writeEvent(self.io, &.{ .auth_message = info }) catch |err| {
+        self.failure = err;
+        return err;
+    };
+}

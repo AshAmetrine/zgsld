@@ -1,6 +1,6 @@
 const std = @import("std");
 const ipc = @import("ipc");
-const Pam = @import("pam").Pam;
+const Auth = @import("auth");
 const Runtime = @import("Runtime.zig");
 
 pub const RunOpts = struct {
@@ -10,20 +10,25 @@ pub const RunOpts = struct {
 };
 
 pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
-    var pam = try Pam(void).init(runtime.allocator, .{
-        .service_name = opts.service_name,
-        .user = opts.user,
-        .state = .discardAll(),
-    });
-    defer pam.deinit();
-
     const session_vt = runtime.resolveSessionVt(opts.info.session_type);
-
-    var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const tty_path = try session_vt.resolveTtyDevicePath(runtime.io, &tty_path_buf);
-    try pam.setItem(.tty, tty_path);
-    try pam.accountMgmt(.{});
-    try pam.setCred(.{ .action = .establish });
+    var native: Runtime.NativeAuth = undefined;
+    try runtime.initAuth(&native, .{
+        .username = opts.user,
+        .service_name = opts.service_name,
+        .purpose = .autologin,
+        .vt = session_vt,
+    });
+    defer native.interface.deinit();
+    const no_conversation: Auth.Conversation = .{
+        .ctx = undefined,
+        .prompt = unexpectedPrompt,
+        .message = discardMessage,
+    };
+    switch (try native.interface.authenticate(no_conversation)) {
+        .authenticated => {},
+        .rejected => return error.AuthRejected,
+        .cancelled => return error.AuthCancelled,
+    }
 
     var session = blk: {
         const tty_file = try session_vt.openSessionTty(runtime.io);
@@ -34,7 +39,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
         if (opts.info.session_type == .x11) {
             try session_envmap.put("XDG_SESSION_TYPE", "x11");
         }
-        break :blk try runtime.startSession(void, &pam, .{
+        break :blk try runtime.startSession(&native.interface, .{
             .info = opts.info,
             .env_map = &session_envmap,
             .vt = session_vt,
@@ -45,3 +50,9 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
 
     try session.wait();
 }
+
+fn unexpectedPrompt(_: *anyopaque, _: ipc.AuthPrompt, _: []u8) ![]const u8 {
+    return error.PromptNotExpected;
+}
+
+fn discardMessage(_: *anyopaque, _: ipc.AuthMessage) !void {}

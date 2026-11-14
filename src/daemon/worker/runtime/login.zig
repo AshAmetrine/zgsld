@@ -1,16 +1,11 @@
 const std = @import("std");
 const ipc = @import("ipc");
-const Pam = @import("pam").Pam;
-const PamError = @import("pam").PamError;
-const pam_conv = @import("pam_conv.zig");
+const Auth = @import("auth");
 const session_mod = @import("session.zig");
 const signals = @import("signals.zig");
 const Runtime = @import("Runtime.zig");
-const locale = @import("locale.zig");
 
 const event_buf_size = 4096;
-
-const PamCtx = pam_conv.PamCtx;
 
 const log = std.log.scoped(.zgsld_worker);
 
@@ -70,31 +65,47 @@ const Login = struct {
                     continue;
                 },
                 .start_auth => |auth| {
-                    var pam_ctx: PamCtx = .{
-                        .ipc_conn = self.ipc_conn,
+                    var conversation: Auth.IpcConversation = .{
                         .io = self.runtime.io,
+                        .connection = self.ipc_conn,
                     };
-
-                    const conv_state: Pam(PamCtx).ConvState = .{
-                        .conv = pam_conv.loginConv,
-                        .ctx = &pam_ctx,
-                    };
-                    var pam = self.initPam(auth.user, auth.locale, &conv_state) catch |err| {
-                        _ = try reportAuthError(&pam_ctx, .setup, err);
+                    var native: Runtime.NativeAuth = undefined;
+                    self.runtime.initAuth(&native, .{
+                        .username = auth.user,
+                        .service_name = self.service_name,
+                        .locale = auth.locale,
+                        .vt = self.runtime.vt,
+                    }) catch |err| {
+                        try self.reportInternalError(err);
                         continue;
                     };
-                    defer pam.deinit();
-
-                    authenticate(&pam, &pam_ctx) catch |err| {
-                        switch (try reportAuthError(&pam_ctx, .credentials, err)) {
-                            .retry => {},
-                            .cancelled => cancelled = true,
+                    // Cancellation is acknowledged on the next iteration, after backend cleanup.
+                    const backend = &native.interface;
+                    defer backend.deinit();
+                    const result = backend.authenticate(conversation.interface()) catch |err| {
+                        if (conversation.failure) |failure| {
+                            if (failure != error.OutOfMemory) return failure;
                         }
+                        try self.reportInternalError(err);
                         continue;
                     };
-                    try writeAuthResult(&pam_ctx, true);
+                    switch (result) {
+                        .cancelled => {
+                            cancelled = true;
+                            continue;
+                        },
+                        .rejected => {
+                            try self.ipc_conn.writeEvent(self.runtime.io, &.{
+                                .auth_result = .{ .ok = false },
+                            });
+                            continue;
+                        },
+                        .authenticated => try self.ipc_conn.writeEvent(self.runtime.io, &.{
+                            .auth_result = .{ .ok = true },
+                        }),
+                    }
 
-                    switch (try self.runSession(&pam)) {
+                    switch (try self.runSession(backend)) {
                         .cancelled => cancelled = true,
                         .finished => return,
                     }
@@ -104,30 +115,7 @@ const Login = struct {
         }
     }
 
-    fn initPam(
-        self: *Login,
-        user: [:0]const u8,
-        requested_locale: ?[:0]const u8,
-        state: *const Pam(PamCtx).ConvState,
-    ) !Pam(PamCtx) {
-        try locale.restore(self.runtime.allocator, self.runtime.env_map);
-        if (requested_locale) |name| {
-            try locale.apply(name);
-        }
-        var pam = try Pam(PamCtx).init(self.runtime.allocator, .{
-            .service_name = self.service_name,
-            .user = user,
-            .state = state,
-        });
-        errdefer pam.deinit();
-
-        var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const tty_path = try self.runtime.vt.resolveTtyDevicePath(self.runtime.io, &tty_path_buf);
-        try pam.setItem(.tty, tty_path);
-        return pam;
-    }
-
-    fn runSession(self: *Login, pam: *Pam(PamCtx)) !SessionResult {
+    fn runSession(self: *Login, auth: *Auth) !SessionResult {
         var session = blk: {
             var session_setup = (self.getSession() catch |err| {
                 if (err == error.EndOfStream and signals.shutdownRequested()) return .finished;
@@ -138,7 +126,7 @@ const Login = struct {
             defer session_setup.env.deinit();
             if (signals.shutdownRequested()) return .finished;
             self.ipc_conn.close(self.runtime.io);
-            break :blk try self.startSession(pam, session_setup.info, &session_setup.env);
+            break :blk try self.startSession(auth, session_setup.info, &session_setup.env);
         };
         defer session.deinit(self.runtime.io);
 
@@ -176,83 +164,27 @@ const Login = struct {
 
     fn startSession(
         self: *Login,
-        pam: *Pam(PamCtx),
+        auth: *Auth,
         info: ipc.SessionInfo,
         session_envmap: *std.process.Environ.Map,
     ) !session_mod.Session {
         log.debug("Starting session...", .{});
         const session_vt = self.runtime.resolveSessionVt(info.session_type);
-        var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const tty_path = try session_vt.resolveTtyDevicePath(self.runtime.io, &tty_path_buf);
-        try pam.setItem(.tty, tty_path);
         const tty_file = try session_vt.openSessionTty(self.runtime.io);
         errdefer if (tty_file.handle > 2) tty_file.close(self.runtime.io);
 
-        return try self.runtime.startSession(PamCtx, pam, .{
+        return self.runtime.startSession(auth, .{
             .info = info,
             .env_map = session_envmap,
             .vt = session_vt,
             .tty_file = tty_file,
         });
     }
+
+    fn reportInternalError(self: *Login, err: anyerror) !void {
+        log.err("Authentication internal error: {s}", .{@errorName(err)});
+        try self.ipc_conn.writeEvent(self.runtime.io, &.{ .err = .{ .code = .internal_error } });
+    }
 };
 
-const AuthFailure = enum { retry, cancelled };
-const AuthPhase = enum { setup, credentials };
-
-fn reportAuthError(ctx: *PamCtx, phase: AuthPhase, err: anyerror) !AuthFailure {
-    var failure = err;
-    if (phase == .credentials) {
-        if (err == error.AuthCancelled) return .cancelled;
-        if (ctx.conv_error) |conv_err| {
-            if (conv_err != error.OutOfMemory) return conv_err;
-            failure = conv_err;
-        }
-        switch (failure) {
-            error.AuthError,
-            error.UserUnknown,
-            error.PermissionDenied,
-            error.AccountExpired,
-            error.MaximumTries,
-            error.CredentialsExpired,
-            error.CredentialsInsufficient,
-            => {
-                try writeAuthResult(ctx, false);
-                return .retry;
-            },
-            else => {},
-        }
-    }
-    try reportInternalError(ctx, failure);
-    return .retry;
-}
-
 const SessionResult = enum { cancelled, finished };
-
-fn authenticate(pam: *Pam(PamCtx), ctx: *PamCtx) !void {
-    try checkPamResult(ctx, pam.authenticate(.{}));
-    checkPamResult(ctx, pam.accountMgmt(.{})) catch |err| switch (err) {
-        error.NewAuthTokenRequired => {
-            try checkPamResult(ctx, pam.changeAuthToken(.{ .change_expired_authtok = true }));
-        },
-        else => return err,
-    };
-    try checkPamResult(ctx, pam.setCred(.{ .action = .establish }));
-}
-
-fn checkPamResult(ctx: *const PamCtx, result: PamError!void) !void {
-    if (ctx.cancelled) return error.AuthCancelled;
-    if (ctx.conv_error != null) return error.ConversationFailed;
-    return result;
-}
-
-fn reportInternalError(ctx: *PamCtx, err: anyerror) !void {
-    log.err("Authentication internal error: {s}", .{@errorName(err)});
-    try ctx.ipc_conn.writeEvent(ctx.io, &.{ .err = .{
-        .code = .internal_error,
-    } });
-}
-
-fn writeAuthResult(pam_ctx: *PamCtx, ok: bool) !void {
-    try pam_ctx.ipc_conn.writeEvent(pam_ctx.io, &.{ .auth_result = .{ .ok = ok } });
-}

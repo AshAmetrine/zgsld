@@ -1,6 +1,5 @@
 const std = @import("std");
 const build_options = @import("build_options");
-const locale = @import("runtime/locale.zig");
 const Runtime = @import("runtime/Runtime.zig");
 const autologin = @import("runtime/autologin.zig");
 const greeter = @import("runtime/greeter.zig");
@@ -41,9 +40,6 @@ fn runWorker(
     environ_map: *const std.process.Environ.Map,
     opts: Options,
 ) !void {
-    if (std.c.setlocale(locale.all, "") == null) {
-        log.warn("Failed to initialize locale", .{});
-    }
     var worker_conn = try Connection.init(io, .{
         .handle = opts.worker_fd,
         .flags = .{ .nonblocking = false },

@@ -75,6 +75,12 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .imports = &.{.{ .name = "zbor", .module = zbor }},
     });
+    const auth = b.createModule(.{
+        .root_source_file = b.path("src/daemon/Auth.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "ipc", .module = ipc_mod }},
+    });
     const common = b.createModule(.{
         .root_source_file = b.path("src/common.zig"),
         .target = target,
@@ -93,6 +99,7 @@ pub fn build(b: *std.Build) !void {
         .imports = &.{
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
+            .{ .name = "auth", .module = auth },
         },
     });
     const daemon_options: std.Build.Module.CreateOptions = .{
@@ -102,13 +109,28 @@ pub fn build(b: *std.Build) !void {
         .imports = &.{
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
+            .{ .name = "auth", .module = auth },
             .{ .name = "vt", .module = vt_mod },
             .{ .name = "common", .module = common },
             .{ .name = "preview", .module = preview },
             .{ .name = "zbor", .module = zbor },
         },
     };
+    const native_auth = b.createModule(.{
+        .root_source_file = b.path("src/daemon/Auth/Native.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "auth", .module = auth }},
+    });
+    switch (target.result.os.tag) {
+        .linux, .freebsd => {
+            const pam = b.dependency("zig_pam", .{ .target = target, .optimize = optimize });
+            native_auth.addImport("pam", pam.module("pam"));
+        },
+        else => {},
+    }
     const daemon = b.addModule("daemon", daemon_options);
+    daemon.addImport("native_auth", native_auth);
     const goose = b.dependency("goose", .{
         .target = target,
         .optimize = optimize,
@@ -131,6 +153,7 @@ pub fn build(b: *std.Build) !void {
     }
 
     const docs_daemon = b.createModule(daemon_options);
+    docs_daemon.addImport("native_auth", native_auth);
     const docs_greeter = b.createModule(greeter_options);
     docs_greeter.addImport("daemon", docs_daemon);
     const docs_mod = b.createModule(.{
@@ -143,12 +166,6 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "ipc", .module = ipc_mod },
         },
     });
-
-    const pam = b.dependency("zig_pam", .{
-        .target = target,
-        .optimize = optimize,
-    });
-    daemon.addImport("pam", pam.module("pam"));
 
     const test_step = b.step("test", "Run all tests.");
     const greeter_tests = b.addTest(.{ .name = "greeter", .root_module = greeter });

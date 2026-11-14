@@ -5,7 +5,8 @@ const env_mod = @import("env.zig");
 const build_options = @import("build_options");
 const XServer = if (build_options.x11_support) @import("session/XServer.zig");
 const utils = @import("user.zig");
-const Pam = @import("pam").Pam;
+const Auth = @import("auth");
+pub const NativeAuth = @import("native_auth").Backend;
 const UserInfo = utils.UserInfo;
 const Vt = @import("vt").Vt;
 const Connection = @import("../Connection.zig");
@@ -33,6 +34,48 @@ pub fn resolveSessionVt(self: *const Runtime, session_type: ipc.SessionType) Vt 
     return self.vt;
 }
 
+pub const AuthOptions = struct {
+    username: [:0]const u8,
+    service_name: [:0]const u8,
+    locale: ?[:0]const u8 = null,
+    purpose: Auth.Purpose = .login,
+    vt: Vt,
+};
+
+pub fn initAuth(self: *const Runtime, backend: *NativeAuth, opts: AuthOptions) !void {
+    var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const tty_path = try opts.vt.resolveTtyDevicePath(self.io, &tty_buf);
+    try backend.init(self.allocator, self.io, .{
+        .username = opts.username,
+        .service_name = opts.service_name,
+        .tty = tty_path,
+        .host_env = self.env_map,
+        .locale = opts.locale,
+        .purpose = opts.purpose,
+    });
+}
+
+pub fn openAuthSession(
+    self: *const Runtime,
+    auth: *Auth,
+    vt: Vt,
+    env: *const std.process.Environ.Map,
+) !Auth.SessionInfo {
+    var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const tty_path = try vt.resolveTtyDevicePath(self.io, &tty_buf);
+    const number = vt.ttyNumber(self.io);
+    const seat = if (vt != .unmanaged or number != null)
+        self.env_map.get("XDG_SEAT") orelse "seat0"
+    else
+        null;
+    return auth.openSession(.{
+        .tty = tty_path,
+        .env = env,
+        .seat = seat,
+        .vt_number = number,
+    });
+}
+
 pub const StartOptions = struct {
     info: ipc.SessionInfo,
     env_map: *std.process.Environ.Map,
@@ -43,18 +86,14 @@ pub const StartOptions = struct {
 /// Takes ownership of opts.tty_file on success.
 pub fn startSession(
     self: *const Runtime,
-    comptime T: type,
-    pam: *Pam(T),
+    auth: *Auth,
     opts: StartOptions,
 ) !Session {
-    try env_mod.preparePamUserEnv(T, pam, opts.env_map);
-    try env_mod.preparePamSessionEnv(T, pam, self.io, self.env_map, opts.vt, .user);
-    try pam.openSession(.{});
-    var environment = std.process.Environ.Map.init(self.allocator);
+    const authenticated = try self.openAuthSession(auth, opts.vt, opts.env_map);
+    var environment = try authenticated.env.clone(self.allocator);
     defer environment.deinit();
-    try env_mod.applyPamEnv(T, pam, &environment, self.io, opts.vt);
     try env_mod.applyTermEnv(&environment, self.env_map);
-    const user_info = try env_mod.applyUserEnv(T, pam, &environment);
+    const user_info = try env_mod.applyUserEnv(authenticated.username, &environment);
     return self.spawnSession(.{
         .session_info = opts.info,
         .envmap = &environment,

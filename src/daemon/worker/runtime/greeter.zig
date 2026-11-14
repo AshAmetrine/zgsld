@@ -1,36 +1,39 @@
 const std = @import("std");
 const ipc = @import("ipc");
 const env_mod = @import("env.zig");
-const Pam = @import("pam").Pam;
+const Auth = @import("auth");
 const Runtime = @import("Runtime.zig");
 const WorkerConfig = @import("../WorkerConfig.zig");
 
 pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void {
     const value = &worker_config.value;
     const settings = value.session.greeter;
-    var pam = try Pam(void).init(runtime.allocator, .{
-        .user = settings.username,
+    const session_vt = runtime.resolveSessionVt(settings.session_type);
+    var native: Runtime.NativeAuth = undefined;
+    try runtime.initAuth(&native, .{
+        .username = settings.username,
         .service_name = value.service_name,
-        .state = .discardAll(),
+        .purpose = .greeter,
+        .vt = session_vt,
     });
-    defer pam.deinit();
+    defer native.interface.deinit();
 
     var session = blk: {
         defer worker_config.closeFiles(runtime.io);
 
-        const session_vt = runtime.resolveSessionVt(settings.session_type);
         var tty_file = try session_vt.openSessionTty(runtime.io);
         errdefer if (tty_file.handle > 2) tty_file.close(runtime.io);
 
-        var tty_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const tty_path = try session_vt.resolveTtyDevicePath(runtime.io, &tty_path_buf);
-        try pam.setItem(.tty, tty_path);
-
-        try env_mod.preparePamSessionEnv(void, &pam, runtime.io, runtime.env_map, session_vt, .greeter);
-        try pam.openSession(.{});
-        var envmap = try pam.createEnvListMap();
+        var empty_env = std.process.Environ.Map.init(runtime.allocator);
+        defer empty_env.deinit();
+        const authenticated = try runtime.openAuthSession(
+            &native.interface,
+            session_vt,
+            &empty_env,
+        );
+        var envmap = try authenticated.env.clone(runtime.allocator);
         defer envmap.deinit();
-        const user_info = try env_mod.applyUserEnv(void, &pam, &envmap);
+        const user_info = try env_mod.applyUserEnv(authenticated.username, &envmap);
 
         try env_mod.applyTermEnv(&envmap, runtime.env_map);
         for (settings.launch.environment) |variable| {
