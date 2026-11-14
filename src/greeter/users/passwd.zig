@@ -1,6 +1,8 @@
 const std = @import("std");
-const User = @import("../users.zig").User;
-const UserList = @import("../users.zig").UserList;
+const user_utils = @import("../users.zig");
+const User = user_utils.User;
+const OwnedUser = user_utils.OwnedUser;
+const UserList = user_utils.UserList;
 
 pub const Passwd = struct {
     name: []const u8,
@@ -21,6 +23,37 @@ pub fn defaultUserFilter(user: Passwd) bool {
     }
 
     return true;
+}
+
+pub fn getUser(allocator: std.mem.Allocator, io: std.Io, username: [:0]const u8) !?OwnedUser {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    errdefer arena.deinit();
+
+    const user = try getUserLeaky(arena.allocator(), io, username) orelse {
+        arena.deinit();
+        return null;
+    };
+    return .{
+        .arena = arena,
+        .user = user,
+    };
+}
+
+/// Returns user information from the password database.
+/// It's recommended to use a `std.heap.ArenaAllocator` or similar.
+/// Allocations are not freed on error.
+pub fn getUserLeaky(allocator: std.mem.Allocator, io: std.Io, username: [:0]const u8) !?User {
+    while (true) {
+        std.c._errno().* = 0;
+        if (std.c.getpwnam(username.ptr)) |pwd| return userFromPwd(io, allocator, pwd);
+
+        switch (std.c.errno(@as(c_int, -1))) {
+            .SUCCESS => return null,
+            .INTR => continue,
+            .NOMEM => return error.OutOfMemory,
+            else => return error.UserLookupFailed,
+        }
+    }
 }
 
 /// Returns filtered users from the password database.
@@ -61,22 +94,10 @@ pub fn getUsersLeaky(allocator: std.mem.Allocator, io: std.Io, opts: Options) ![
             .shell = std.mem.span(pwd.shell.?),
         };
         if (!opts.filter(passwd)) continue;
-        const display_name = blk: {
-            if (pwd.gecos) |gecos| {
-                const name = std.mem.sliceTo(std.mem.span(gecos), ',');
-                if (name.len != 0) break :blk name;
-            }
-            break :blk passwd.name;
-        };
-        const home = std.mem.span(pwd.dir.?);
-        const avatar_path = try getAvatarPath(io, allocator, home);
 
-        try users.append(allocator, .{
-            .display_name = try allocator.dupe(u8, display_name),
-            .name = try allocator.dupe(u8, passwd.name),
-            .shell = try allocator.dupe(u8, passwd.shell),
-            .avatar_path = avatar_path,
-        });
+        const user = try userFromPwd(io, allocator, pwd);
+
+        try users.append(allocator, user);
     }
 
     return users.items;
@@ -97,6 +118,28 @@ fn getAvatarPath(io: std.Io, allocator: std.mem.Allocator, home: []const u8) !?[
         return path;
     }
     return null;
+}
+
+fn userFromPwd(io: std.Io, allocator: std.mem.Allocator, pwd: *const std.c.passwd) !User {
+    const username = try allocator.dupe(u8, std.mem.span(pwd.name.?));
+    const shell = try allocator.dupe(u8, std.mem.span(pwd.shell.?));
+
+    const display_name = blk: {
+        if (pwd.gecos) |gecos| {
+            const name = std.mem.sliceTo(std.mem.span(gecos), ',');
+            if (name.len != 0) break :blk try allocator.dupe(u8, name);
+        }
+        break :blk username;
+    };
+    const home = std.mem.span(pwd.dir.?);
+    const avatar_path = try getAvatarPath(io, allocator, home);
+
+    return .{
+        .display_name = display_name,
+        .name = username,
+        .shell = shell,
+        .avatar_path = avatar_path,
+    };
 }
 
 test "enumerates users" {

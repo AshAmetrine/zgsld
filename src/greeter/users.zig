@@ -14,6 +14,16 @@ pub const User = struct {
     login_time: ?i64 = null,
 };
 
+pub const OwnedUser = struct {
+    user: User,
+    arena: std.heap.ArenaAllocator,
+
+    pub fn deinit(self: *OwnedUser) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+};
+
 pub const UserList = struct {
     items: []const User,
     arena: std.heap.ArenaAllocator,
@@ -42,6 +52,11 @@ pub fn getUsers(
         error.OutOfMemory, error.Canceled => err,
         else => passwd.getUsers(allocator, io, opts),
     };
+}
+
+pub fn getUser(allocator: std.mem.Allocator, io: std.Io, username: [:0]const u8) !?OwnedUser {
+    // TODO: Look up the user through AccountService, then fall back.
+    return passwd.getUser(allocator, io, username);
 }
 
 test {
