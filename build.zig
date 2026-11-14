@@ -237,13 +237,13 @@ fn getVersionStr(b: *std.Build, name: []const u8, version: std.SemanticVersion) 
             }
 
             // Check that the commit hash is prefixed with a 'g' (a Git convention).
-            if (commit_id.len == 0 or commit_id[0] != 'g') {
+            const commit_hash = std.mem.cutPrefix(u8, commit_id, "g") orelse {
                 std.debug.print("Unexpected `git describe` output: {s}\n", .{git_describe});
                 return version_str;
-            }
+            };
 
             // The version is reformatted in accordance with the https://semver.org specification.
-            return b.fmt("{s}-dev.{s}+{s}", .{ version_str, commit_height, commit_id[1..] });
+            return b.fmt("{s}-dev.{s}+{s}", .{ version_str, commit_height, commit_hash });
         },
         else => {
             std.debug.print("Unexpected `git describe` output: {s}\n", .{git_describe});

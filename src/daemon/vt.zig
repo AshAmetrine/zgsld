@@ -31,19 +31,14 @@ pub const Vt = union(enum) {
     }
 
     pub fn ttyNumber(self: Vt, io: std.Io) ?u8 {
-        return switch (self) {
-            .number => |vt_num| vt_num,
-            .current => queryCurrentTtyNumber(io) catch blk: {
-                var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-                const tty_path = getInheritedTtyDevicePath(&path_buf) catch break :blk null;
-                break :blk platform.parseTtyNumberFromPath(tty_path) catch null;
-            },
-            .unmanaged => blk: {
-                var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-                const tty_path = getInheritedTtyDevicePath(&path_buf) catch break :blk null;
-                break :blk platform.parseTtyNumberFromPath(tty_path) catch null;
-            },
-        };
+        switch (self) {
+            .number => |vt_num| return vt_num,
+            .current => if (queryCurrentTtyNumber(io)) |vt_num| return vt_num else |_| {},
+            .unmanaged => {},
+        }
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const tty_path = getInheritedTtyDevicePath(&path_buf) catch return null;
+        return platform.parseTtyNumberFromPath(tty_path) catch null;
     }
 
     pub fn activate(self: Vt, io: std.Io) !void {
@@ -175,7 +170,7 @@ pub const Vt = union(enum) {
                 .events = std.posix.POLL.IN,
                 .revents = 0,
             }};
-            const timeout: i32 = std.math.cast(i32, timeout_ms) orelse std.math.maxInt(i32);
+            const timeout = std.math.lossyCast(i32, timeout_ms);
             const ready = try std.posix.poll(&poll_fds, timeout);
             return ready != 0 and (poll_fds[0].revents & std.posix.POLL.IN) != 0;
         }

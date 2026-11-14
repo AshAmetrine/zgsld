@@ -39,8 +39,7 @@ pub const SessionEnvVar = struct {
 
     pub fn validate(self: SessionEnvVar) !void {
         if (self.key.len == 0 or
-            std.mem.findScalar(u8, self.key, '=') != null or
-            std.mem.findScalar(u8, self.key, 0) != null or
+            std.mem.findAny(u8, self.key, "=\x00") != null or
             std.mem.findScalar(u8, self.value, 0) != null)
         {
             return error.InvalidPayload;

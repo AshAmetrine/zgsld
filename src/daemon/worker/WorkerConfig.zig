@@ -98,8 +98,7 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
             if (tag == .greeter) {
                 for (settings.launch.environment) |variable| {
                     if (variable.name.len == 0 or
-                        std.mem.findScalar(u8, variable.name, '=') != null or
-                        std.mem.findScalar(u8, variable.name, 0) != null or
+                        std.mem.findAny(u8, variable.name, "=\x00") != null or
                         std.mem.findScalar(u8, variable.value, 0) != null)
                     {
                         return error.InvalidGreeterEnvironment;

@@ -26,10 +26,11 @@ pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Entry {
         }
 
         if (!in_entry) continue;
-        const sep = std.mem.findScalar(u8, line, '=') orelse return error.InvalidProperty;
+        const raw_key, const raw_value = std.mem.cutScalar(u8, line, '=') orelse
+            return error.InvalidProperty;
 
-        const key = std.mem.trimEnd(u8, line[0..sep], " \t");
-        const value = std.mem.trimStart(u8, line[sep + 1 ..], " \t");
+        const key = std.mem.trimEnd(u8, raw_key, " \t");
+        const value = std.mem.trimStart(u8, raw_value, " \t");
 
         const field = fields.get(key) orelse continue;
         switch (field) {

@@ -123,10 +123,6 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
         ctx.src.interrupt(ctx.io);
         ctx.connection.interrupt(ctx.io);
     }
-    forwardIpcEvents(ctx);
-}
-
-fn forwardIpcEvents(ctx: *ForwardIpcCtx) void {
     var event_buf: [event_buf_size]u8 = undefined;
     while (true) {
         defer std.crypto.secureZero(u8, &event_buf);

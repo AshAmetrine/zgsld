@@ -95,12 +95,12 @@ fn resolveXauthDir(
     var tmp_dir = try std.Io.Dir.openDirAbsolute(io, "/tmp", .{ .follow_symlinks = false });
     defer tmp_dir.close(io);
 
-    var base = try ensureOwnedDirAt(tmp_dir, io, "zgsld", @fromBackingInt(@intCast(0o755)), 0, 0);
+    var base = try ensureOwnedDirAt(tmp_dir, io, "zgsld", .fromMode(0o755), 0, 0);
     defer base.close(io);
 
     var user_dir_name_buf: [32]u8 = undefined;
     const user_dir_name = try std.mem.print(&user_dir_name_buf, "{d}", .{uid});
-    var user_dir = try ensureOwnedDirAt(base, io, user_dir_name, @fromBackingInt(@intCast(0o700)), uid, gid);
+    var user_dir = try ensureOwnedDirAt(base, io, user_dir_name, .fromMode(0o700), uid, gid);
     errdefer user_dir.close(io);
 
     const user_dir_path = try std.mem.print(user_dir_buf, "{s}/{s}", .{ base_dir, user_dir_name });
@@ -136,7 +136,7 @@ fn createUniqueXauthFile(
         const file_name = std.Io.Dir.path.basename(xauthority);
 
         const file = xauth_dir.dir.createFile(io, file_name, .{
-            .permissions = @fromBackingInt(@intCast(0o600)),
+            .permissions = .fromMode(0o600),
             .exclusive = true,
             .truncate = false,
         }) catch |err| switch (err) {

@@ -31,10 +31,8 @@ pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
 }
 
 pub fn parseTtyNumberFromPath(tty_path: []const u8) !u8 {
-    const prefix = "/dev/tty";
-    if (!std.mem.startsWith(u8, tty_path, prefix)) return error.InvalidTtyPath;
-
-    const suffix = tty_path[prefix.len..];
+    const suffix = std.mem.cutPrefix(u8, tty_path, "/dev/tty") orelse
+        return error.InvalidTtyPath;
     if (suffix.len == 0) return error.InvalidTtyPath;
 
     const tty_number = try std.fmt.parseInt(u8, suffix, 10);
