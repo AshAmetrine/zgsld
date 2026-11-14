@@ -2,7 +2,7 @@ const std = @import("std");
 pub const ipc = @import("ipc");
 pub const preview = @import("preview");
 pub const Auth = @import("auth");
-pub const NativeAuth = @import("native_auth").Backend;
+pub const Worker = @import("common").Worker;
 pub const Endpoint = @import("daemon/Endpoint.zig");
 pub const ProcessContext = @import("common").ProcessContext;
 const SocketPair = @import("common").SocketPair;
@@ -24,10 +24,46 @@ pub const RunOptions = struct {
 /// Call this before anything else in `main`.
 /// Continue normal startup if it returns false. Otherwise, return from `main`.
 pub fn runWorkerIfRequested(process: ProcessContext) !bool {
+    return runWorkerWithCallback(process, null);
+}
+
+pub const WorkerCallback = *const fn (Worker) anyerror!void;
+
+pub fn runWorkerWithCallback(process: ProcessContext, callback: ?WorkerCallback) !bool {
     const opts = try worker.runtime.parseEnv(process.environ_map) orelse return false;
-    try worker.runtime.run(process.gpa, process.io, process.environ_map, opts);
+    var execution: WorkerExecution = .{ .process = process, .opts = opts };
+    const requested: Worker = .{
+        .process = process,
+        .context = &execution,
+        .runFn = WorkerExecution.run,
+    };
+    if (callback) |run_worker| {
+        try run_worker(requested);
+        if (!execution.started) return error.WorkerNotRun;
+    } else {
+        try requested.run(.{});
+    }
     return true;
 }
+
+const WorkerExecution = struct {
+    process: ProcessContext,
+    opts: worker.runtime.Options,
+    started: bool = false,
+
+    fn run(ctx: *anyopaque, auth: ?*Auth) !void {
+        const self: *WorkerExecution = @ptrCast(@alignCast(ctx));
+        if (self.started) return error.WorkerAlreadyRun;
+        self.started = true;
+        try worker.runtime.run(
+            self.process.gpa,
+            self.process.io,
+            self.process.environ_map,
+            self.opts,
+            auth,
+        );
+    }
+};
 
 pub fn run(process: ProcessContext, opts: RunOptions) !void {
     var exe_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;

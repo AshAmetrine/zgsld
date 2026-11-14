@@ -11,20 +11,19 @@ pub const RunOpts = struct {
 
 pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     const session_vt = runtime.resolveSessionVt(opts.info.session_type);
-    var native: Runtime.NativeAuth = undefined;
-    try runtime.initAuth(&native, .{
+    try runtime.beginAuth(.{
         .username = opts.user,
         .service_name = opts.service_name,
         .purpose = .autologin,
         .vt = session_vt,
     });
-    defer native.interface.deinit();
+    defer runtime.auth.end();
     const no_conversation: Auth.Conversation = .{
         .ctx = undefined,
         .prompt = unexpectedPrompt,
         .message = discardMessage,
     };
-    switch (try native.interface.authenticate(no_conversation)) {
+    switch (try runtime.auth.authenticate(no_conversation)) {
         .authenticated => {},
         .rejected => return error.AuthRejected,
         .cancelled => return error.AuthCancelled,
@@ -39,7 +38,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
         if (opts.info.session_type == .x11) {
             try session_envmap.put("XDG_SESSION_TYPE", "x11");
         }
-        break :blk try runtime.startSession(&native.interface, .{
+        break :blk try runtime.startSession(.{
             .info = opts.info,
             .env_map = &session_envmap,
             .vt = session_vt,

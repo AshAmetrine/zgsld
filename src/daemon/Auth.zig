@@ -8,7 +8,7 @@ pub const IpcConversation = @import("worker/runtime/IpcConversation.zig");
 vtable: *const VTable,
 
 pub const Conversation = struct {
-    /// Borrowed until the auth backend is deinitialized.
+    /// Borrowed until the authentication attempt ends.
     ctx: *anyopaque,
     /// Returns a slice of resp_buf. The backend erases it after consuming it.
     /// Report explicit user cancellation as error.AuthCancelled.
@@ -19,10 +19,12 @@ pub const Conversation = struct {
 pub const Result = enum { authenticated, rejected, cancelled };
 pub const Purpose = enum { login, autologin, greeter };
 
-pub const InitOptions = struct {
+/// Strings are borrowed during begin; backends must copy any they retain.
+pub const BeginOptions = struct {
     username: [:0]const u8,
     service_name: [:0]const u8,
     tty: [:0]const u8,
+    /// Borrowed until the attempt ends.
     host_env: *const std.process.Environ.Map,
     locale: ?[:0]const u8 = null,
     purpose: Purpose = .login,
@@ -36,16 +38,22 @@ pub const OpenSessionOptions = struct {
     vt_number: ?u8 = null,
 };
 pub const SessionInfo = struct {
-    /// Both fields borrow backend storage until deinit.
+    /// Both fields borrow backend storage until end.
     username: [:0]const u8,
     env: *const std.process.Environ.Map,
 };
 
 pub const VTable = struct {
+    begin: *const fn (*Auth, BeginOptions) anyerror!void,
     authenticate: *const fn (*Auth, Conversation) anyerror!Result,
     openSession: *const fn (*Auth, OpenSessionOptions) anyerror!SessionInfo,
-    deinit: *const fn (*Auth) void,
+    end: *const fn (*Auth) void,
 };
+
+/// Starts an attempt. On failure the backend releases any partial state.
+pub fn begin(self: *Auth, opts: BeginOptions) !void {
+    return self.vtable.begin(self, opts);
+}
 
 pub fn authenticate(self: *Auth, conv: Conversation) !Result {
     return self.vtable.authenticate(self, conv);
@@ -56,6 +64,7 @@ pub fn openSession(self: *Auth, opts: OpenSessionOptions) !SessionInfo {
 }
 
 /// Close any opened session and release credentials after all session children stop.
-pub fn deinit(self: *Auth) void {
-    self.vtable.deinit(self);
+/// Safe when no attempt is active.
+pub fn end(self: *Auth) void {
+    self.vtable.end(self);
 }

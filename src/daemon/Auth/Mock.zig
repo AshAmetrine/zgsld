@@ -5,34 +5,50 @@ const Mock = @This();
 const event_buf_size = 4096;
 
 interface: Auth = .{ .vtable = &.{
+    .begin = begin,
     .authenticate = authenticate,
     .openSession = openSession,
-    .deinit = deinit,
+    .end = end,
 } },
 allocator: std.mem.Allocator,
-username: [:0]u8,
+username: ?[:0]u8 = null,
 scenario: Scenario,
 env: std.process.Environ.Map,
 authenticated: bool = false,
+purpose: Auth.Purpose = .login,
 
 pub const Options = struct {
-    username: [:0]const u8,
     scenario: Scenario = .{},
 };
 
-/// Initialize in place; scenario data is borrowed until deinit.
-pub fn init(self: *Mock, allocator: std.mem.Allocator, opts: Options) !void {
-    if (std.mem.findScalar(u8, opts.username, 0) != null) return error.InvalidUsername;
-    self.* = .{
+/// Scenario data is borrowed until deinit.
+pub fn init(allocator: std.mem.Allocator, opts: Options) Mock {
+    return .{
         .allocator = allocator,
-        .username = try allocator.dupeSentinel(u8, opts.username, 0),
         .scenario = opts.scenario,
         .env = .init(allocator),
     };
 }
 
-fn authenticate(auth: *Auth, conv: Auth.Conversation) !Auth.Result {
-    const self: *Mock = @fieldParentPtr("interface", auth);
+pub fn auth(self: *Mock) *Auth {
+    return &self.interface;
+}
+
+pub fn deinit(self: *Mock) void {
+    self.interface.end();
+    self.* = undefined;
+}
+
+fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
+    const self: *Mock = @fieldParentPtr("interface", interface);
+    std.debug.assert(self.username == null);
+    if (std.mem.findScalar(u8, opts.username, 0) != null) return error.InvalidUsername;
+    self.username = try self.allocator.dupeSentinel(u8, opts.username, 0);
+    self.purpose = opts.purpose;
+}
+
+fn authenticate(interface: *Auth, conv: Auth.Conversation) !Auth.Result {
+    const self: *Mock = @fieldParentPtr("interface", interface);
     self.authenticated = self.runAuth(conv) catch |err| switch (err) {
         error.AuthCancelled => return .cancelled,
         else => return err,
@@ -45,25 +61,25 @@ fn runAuth(self: *Mock, conv: Auth.Conversation) !bool {
     defer std.crypto.secureZero(u8, &state.previous_response_buf);
     if (!try runSteps(conv, self.scenario.authenticate_steps, &state)) return false;
     if (self.scenario.expected_user) |expected| {
-        if (!std.mem.eql(u8, expected, self.username)) return false;
+        if (!std.mem.eql(u8, expected, self.username.?)) return false;
     }
     return runSteps(conv, self.scenario.post_auth_steps, &state);
 }
 
-fn openSession(auth: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInfo {
-    const self: *Mock = @fieldParentPtr("interface", auth);
-    if (!self.authenticated) return error.NotAuthenticated;
+fn openSession(interface: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInfo {
+    const self: *Mock = @fieldParentPtr("interface", interface);
+    if (self.purpose != .greeter and !self.authenticated) return error.NotAuthenticated;
     const env = try opts.env.clone(self.allocator);
     self.env.deinit();
     self.env = env;
-    return .{ .username = self.username, .env = &self.env };
+    return .{ .username = self.username.?, .env = &self.env };
 }
 
-fn deinit(auth: *Auth) void {
-    const self: *Mock = @fieldParentPtr("interface", auth);
+fn end(interface: *Auth) void {
+    const self: *Mock = @fieldParentPtr("interface", interface);
     self.env.deinit();
-    self.allocator.free(self.username);
-    self.* = undefined;
+    if (self.username) |username| self.allocator.free(username);
+    self.* = .init(self.allocator, .{ .scenario = self.scenario });
 }
 
 pub const password_auth_steps = [_]Step{
@@ -214,30 +230,3 @@ fn runSteps(conv: Auth.Conversation, steps: []const Step, state: *StepState) !bo
     };
     return true;
 }
-
-const Replies = struct {
-    values: []const []const u8 = &.{},
-    next: usize = 0,
-    messages: usize = 0,
-    failure: ?anyerror = null,
-
-    fn interface(self: *Replies) Auth.Conversation {
-        return .{ .ctx = self, .prompt = prompt, .message = message };
-    }
-
-    fn prompt(ctx: *anyopaque, _: ipc.AuthPrompt, buf: []u8) ![]const u8 {
-        const self: *Replies = @ptrCast(@alignCast(ctx));
-        if (self.failure) |err| return err;
-        if (self.next == self.values.len) return error.UnexpectedPrompt;
-        const response = self.values[self.next];
-        self.next += 1;
-        if (response.len > buf.len) return error.BufferTooSmall;
-        @memcpy(buf[0..response.len], response);
-        return buf[0..response.len];
-    }
-
-    fn message(ctx: *anyopaque, _: ipc.AuthMessage) !void {
-        const self: *Replies = @ptrCast(@alignCast(ctx));
-        self.messages += 1;
-    }
-};

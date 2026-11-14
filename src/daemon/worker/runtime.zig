@@ -1,5 +1,6 @@
 const std = @import("std");
 const build_options = @import("build_options");
+const Auth = @import("auth");
 const Runtime = @import("runtime/Runtime.zig");
 const autologin = @import("runtime/autologin.zig");
 const greeter = @import("runtime/greeter.zig");
@@ -26,9 +27,29 @@ pub fn run(
     io: std.Io,
     environ_map: *const std.process.Environ.Map,
     opts: Options,
+    auth: ?*Auth,
+) !void {
+    if (auth) |backend| {
+        return runWithAuth(gpa, io, environ_map, opts, backend);
+    }
+    if (comptime build_options.native_auth) {
+        const NativeAuth = @import("../Auth/Native.zig").Backend;
+        var backend = NativeAuth.init(gpa);
+        defer backend.deinit();
+        return runWithAuth(gpa, io, environ_map, opts, backend.auth());
+    }
+    return error.MissingAuthBackend;
+}
+
+fn runWithAuth(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    environ_map: *const std.process.Environ.Map,
+    opts: Options,
+    auth: *Auth,
 ) !void {
     signals.installHandlers();
-    runWorker(gpa, io, environ_map, opts) catch |err| {
+    runWorker(gpa, io, environ_map, opts, auth) catch |err| {
         if (err == error.Shutdown or signals.shutdownRequested()) return;
         return err;
     };
@@ -39,6 +60,7 @@ fn runWorker(
     io: std.Io,
     environ_map: *const std.process.Environ.Map,
     opts: Options,
+    auth: *Auth,
 ) !void {
     var worker_conn = try Connection.init(io, .{
         .handle = opts.worker_fd,
@@ -54,6 +76,7 @@ fn runWorker(
         .io = io,
         .worker_conn = &worker_conn,
         .env_map = environ_map,
+        .auth = auth,
         .vt = value.vt,
         .x11 = if (build_options.x11_support) value.x11.? else {},
     };

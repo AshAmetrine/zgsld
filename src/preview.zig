@@ -19,13 +19,15 @@ pub const Codecs = struct {
 
 pub fn run(io: std.Io, connection: *ipc.Connection, options: Options) !void {
     var conversation: Auth.IpcConversation = .{ .io = io, .connection = connection };
-    var mock: Mock = undefined;
-    var active: ?*Auth = null;
-    defer if (active) |auth| auth.deinit();
+
     // Snapshot the username before prompts reuse the event buffer. Preview does
     // not open a system session, so this bounded storage is sufficient per attempt.
     var auth_buf: [event_buf_size + 1]u8 = undefined;
     var allocator = std.heap.FixedBufferAllocator.init(&auth_buf);
+    var mock = Mock.init(allocator.allocator(), .{ .scenario = options });
+    defer mock.deinit();
+    var host_env = std.process.Environ.Map.init(allocator.allocator());
+    defer host_env.deinit();
     var event_buf: [event_buf_size]u8 = undefined;
     var authenticated = false;
 
@@ -37,21 +39,20 @@ pub fn run(io: std.Io, connection: *ipc.Connection, options: Options) !void {
         };
         switch (event) {
             .login_cancel => {
-                if (active) |auth| auth.deinit();
-                active = null;
+                mock.interface.end();
                 authenticated = false;
                 try connection.writeEvent(io, &.login_cancelled);
             },
             .start_auth => |request| {
                 if (authenticated) return error.UnexpectedPreviewEvent;
-                if (active) |auth| auth.deinit();
-                active = null;
+                mock.interface.end();
                 allocator.reset();
-                try mock.init(allocator.allocator(), .{
+                try mock.interface.begin(.{
                     .username = request.user,
-                    .scenario = options,
+                    .service_name = "",
+                    .tty = "",
+                    .host_env = &host_env,
                 });
-                active = &mock.interface;
                 const result = mock.interface.authenticate(conversation.interface()) catch |err|
                     switch (err) {
                         error.MockFailure => {
@@ -66,8 +67,7 @@ pub fn run(io: std.Io, connection: *ipc.Connection, options: Options) !void {
                 authenticated = result == .authenticated;
                 switch (result) {
                     .cancelled => {
-                        mock.interface.deinit();
-                        active = null;
+                        mock.interface.end();
                         try connection.writeEvent(io, &.login_cancelled);
                     },
                     .authenticated, .rejected => try connection.writeEvent(io, &.{

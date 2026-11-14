@@ -69,8 +69,7 @@ const Login = struct {
                         .io = self.runtime.io,
                         .connection = self.ipc_conn,
                     };
-                    var native: Runtime.NativeAuth = undefined;
-                    self.runtime.initAuth(&native, .{
+                    self.runtime.beginAuth(.{
                         .username = auth.user,
                         .service_name = self.service_name,
                         .locale = auth.locale,
@@ -80,8 +79,8 @@ const Login = struct {
                         continue;
                     };
                     // Cancellation is acknowledged on the next iteration, after backend cleanup.
-                    const backend = &native.interface;
-                    defer backend.deinit();
+                    const backend = self.runtime.auth;
+                    defer backend.end();
                     const result = backend.authenticate(conversation.interface()) catch |err| {
                         if (conversation.failure) |failure| {
                             if (failure != error.OutOfMemory) return failure;
@@ -105,7 +104,7 @@ const Login = struct {
                         }),
                     }
 
-                    switch (try self.runSession(backend)) {
+                    switch (try self.runSession()) {
                         .cancelled => cancelled = true,
                         .finished => return,
                     }
@@ -115,7 +114,7 @@ const Login = struct {
         }
     }
 
-    fn runSession(self: *Login, auth: *Auth) !SessionResult {
+    fn runSession(self: *Login) !SessionResult {
         var session = blk: {
             var session_setup = (self.getSession() catch |err| {
                 if (err == error.EndOfStream and signals.shutdownRequested()) return .finished;
@@ -126,7 +125,7 @@ const Login = struct {
             defer session_setup.env.deinit();
             if (signals.shutdownRequested()) return .finished;
             self.ipc_conn.close(self.runtime.io);
-            break :blk try self.startSession(auth, session_setup.info, &session_setup.env);
+            break :blk try self.startSession(session_setup.info, &session_setup.env);
         };
         defer session.deinit(self.runtime.io);
 
@@ -164,7 +163,6 @@ const Login = struct {
 
     fn startSession(
         self: *Login,
-        auth: *Auth,
         info: ipc.SessionInfo,
         session_envmap: *std.process.Environ.Map,
     ) !session_mod.Session {
@@ -173,7 +171,7 @@ const Login = struct {
         const tty_file = try session_vt.openSessionTty(self.runtime.io);
         errdefer if (tty_file.handle > 2) tty_file.close(self.runtime.io);
 
-        return self.runtime.startSession(auth, .{
+        return self.runtime.startSession(.{
             .info = info,
             .env_map = session_envmap,
             .vt = session_vt,

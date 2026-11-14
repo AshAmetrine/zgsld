@@ -14,6 +14,11 @@ pub fn build(b: *std.Build) !void {
         "embed_daemon",
         "Embed the daemon in the greeter executable",
     ) orelse !is_top_level;
+    const native_auth = b.option(
+        bool,
+        "native_auth",
+        "Enable the default OS authentication backend",
+    ) orelse true;
     if (is_top_level and embed_daemon) {
         std.log.warn(
             "zgsld: -Dembed_daemon only affects the greeter module",
@@ -30,6 +35,7 @@ pub fn build(b: *std.Build) !void {
 
     const build_options = b.addOptions();
     build_options.addOption(bool, "embed_daemon", embed_daemon);
+    build_options.addOption(bool, "native_auth", native_auth);
     build_options.addOption([]const u8, "version", version_str);
     build_options.addOption(
         [:0]const u8,
@@ -90,6 +96,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
             .{ .name = "vt", .module = vt_mod },
+            .{ .name = "auth", .module = auth },
         },
     });
     const preview = b.createModule(.{
@@ -116,21 +123,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "zbor", .module = zbor },
         },
     };
-    const native_auth = b.createModule(.{
-        .root_source_file = b.path("src/daemon/Auth/Native.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "auth", .module = auth }},
-    });
-    switch (target.result.os.tag) {
-        .linux, .freebsd => {
-            const pam = b.dependency("zig_pam", .{ .target = target, .optimize = optimize });
-            native_auth.addImport("pam", pam.module("pam"));
-        },
-        else => {},
-    }
     const daemon = b.addModule("daemon", daemon_options);
-    daemon.addImport("native_auth", native_auth);
     const goose = b.dependency("goose", .{
         .target = target,
         .optimize = optimize,
@@ -145,6 +138,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "common", .module = common },
             .{ .name = "preview", .module = preview },
             .{ .name = "goose", .module = goose.module("goose") },
+            .{ .name = "auth", .module = auth },
         },
     };
     const greeter = b.addModule("greeter", greeter_options);
@@ -153,7 +147,19 @@ pub fn build(b: *std.Build) !void {
     }
 
     const docs_daemon = b.createModule(daemon_options);
-    docs_daemon.addImport("native_auth", native_auth);
+    if (native_auth) {
+        switch (target.result.os.tag) {
+            .linux, .freebsd => {
+                const pam = b.dependency("zig_pam", .{
+                    .target = target,
+                    .optimize = optimize,
+                }).module("pam");
+                daemon.addImport("pam", pam);
+                docs_daemon.addImport("pam", pam);
+            },
+            else => {},
+        }
+    }
     const docs_greeter = b.createModule(greeter_options);
     docs_greeter.addImport("daemon", docs_daemon);
     const docs_mod = b.createModule(.{
@@ -171,9 +177,11 @@ pub fn build(b: *std.Build) !void {
     const greeter_tests = b.addTest(.{ .name = "greeter", .root_module = greeter });
     const daemon_tests = b.addTest(.{ .name = "daemon", .root_module = daemon });
     const ipc_tests = b.addTest(.{ .name = "ipc", .root_module = ipc_mod });
+    const auth_tests = b.addTest(.{ .name = "auth", .root_module = auth });
     test_step.dependOn(&b.addRunArtifact(greeter_tests).step);
     test_step.dependOn(&b.addRunArtifact(daemon_tests).step);
     test_step.dependOn(&b.addRunArtifact(ipc_tests).step);
+    test_step.dependOn(&b.addRunArtifact(auth_tests).step);
 
     const docs_obj = b.addObject(.{
         .name = "zgsld",

@@ -1,7 +1,6 @@
 const std = @import("std");
 const ipc = @import("ipc");
 const env_mod = @import("env.zig");
-const Auth = @import("auth");
 const Runtime = @import("Runtime.zig");
 const WorkerConfig = @import("../WorkerConfig.zig");
 
@@ -9,14 +8,13 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
     const value = &worker_config.value;
     const settings = value.session.greeter;
     const session_vt = runtime.resolveSessionVt(settings.session_type);
-    var native: Runtime.NativeAuth = undefined;
-    try runtime.initAuth(&native, .{
+    try runtime.beginAuth(.{
         .username = settings.username,
         .service_name = value.service_name,
         .purpose = .greeter,
         .vt = session_vt,
     });
-    defer native.interface.deinit();
+    defer runtime.auth.end();
 
     var session = blk: {
         defer worker_config.closeFiles(runtime.io);
@@ -26,11 +24,7 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
 
         var empty_env = std.process.Environ.Map.init(runtime.allocator);
         defer empty_env.deinit();
-        const authenticated = try runtime.openAuthSession(
-            &native.interface,
-            session_vt,
-            &empty_env,
-        );
+        const authenticated = try runtime.openAuthSession(session_vt, &empty_env);
         var envmap = try authenticated.env.clone(runtime.allocator);
         defer envmap.deinit();
         const user_info = try env_mod.applyUserEnv(authenticated.username, &envmap);

@@ -6,7 +6,6 @@ const build_options = @import("build_options");
 const XServer = if (build_options.x11_support) @import("session/XServer.zig");
 const utils = @import("user.zig");
 const Auth = @import("auth");
-pub const NativeAuth = @import("native_auth").Backend;
 const UserInfo = utils.UserInfo;
 const Vt = @import("vt").Vt;
 const Connection = @import("../Connection.zig");
@@ -19,6 +18,7 @@ allocator: std.mem.Allocator,
 io: std.Io,
 worker_conn: *Connection,
 env_map: *const std.process.Environ.Map,
+auth: *Auth,
 vt: Vt,
 x11: X11Options,
 
@@ -42,10 +42,10 @@ pub const AuthOptions = struct {
     vt: Vt,
 };
 
-pub fn initAuth(self: *const Runtime, backend: *NativeAuth, opts: AuthOptions) !void {
+pub fn beginAuth(self: *const Runtime, opts: AuthOptions) !void {
     var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty_path = try opts.vt.resolveTtyDevicePath(self.io, &tty_buf);
-    try backend.init(self.allocator, self.io, .{
+    try self.auth.begin(.{
         .username = opts.username,
         .service_name = opts.service_name,
         .tty = tty_path,
@@ -57,7 +57,6 @@ pub fn initAuth(self: *const Runtime, backend: *NativeAuth, opts: AuthOptions) !
 
 pub fn openAuthSession(
     self: *const Runtime,
-    auth: *Auth,
     vt: Vt,
     env: *const std.process.Environ.Map,
 ) !Auth.SessionInfo {
@@ -68,7 +67,7 @@ pub fn openAuthSession(
         self.env_map.get("XDG_SEAT") orelse "seat0"
     else
         null;
-    return auth.openSession(.{
+    return self.auth.openSession(.{
         .tty = tty_path,
         .env = env,
         .seat = seat,
@@ -84,12 +83,8 @@ pub const StartOptions = struct {
 };
 
 /// Takes ownership of opts.tty_file on success.
-pub fn startSession(
-    self: *const Runtime,
-    auth: *Auth,
-    opts: StartOptions,
-) !Session {
-    const authenticated = try self.openAuthSession(auth, opts.vt, opts.env_map);
+pub fn startSession(self: *const Runtime, opts: StartOptions) !Session {
+    const authenticated = try self.openAuthSession(opts.vt, opts.env_map);
     var environment = try authenticated.env.clone(self.allocator);
     defer environment.deinit();
     try env_mod.applyTermEnv(&environment, self.env_map);
