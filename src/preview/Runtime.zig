@@ -7,7 +7,6 @@ const Self = @This();
 client: Endpoint,
 server: Endpoint,
 io: std.Io,
-opts: preview.Options,
 thread: ?std.Thread,
 result: anyerror!void,
 
@@ -21,7 +20,13 @@ const Endpoint = struct {
     }
 };
 
-pub fn init(self: *Self, io: std.Io, codecs: ?preview.Codecs, opts: preview.Options) !void {
+pub fn init(
+    self: *Self,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    codecs: ?preview.Codecs,
+    opts: preview.Options,
+) !void {
     const fds = try SocketPair.init();
     errdefer fds.parent.close(io);
     errdefer fds.child.close(io);
@@ -33,9 +38,8 @@ pub fn init(self: *Self, io: std.Io, codecs: ?preview.Codecs, opts: preview.Opti
     self.client.init(io, fds.child, selected.greeter);
     self.server.init(io, fds.parent, selected.daemon);
     self.io = io;
-    self.opts = opts;
     self.result = {};
-    self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{self});
+    self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{ self, allocator, opts });
 }
 
 pub fn closeAndJoin(self: *Self) !void {
@@ -53,9 +57,9 @@ pub fn deinit(self: *Self) void {
     self.closeAndJoin() catch {};
 }
 
-fn ipcThreadMain(self: *Self) void {
+fn ipcThreadMain(self: *Self, allocator: std.mem.Allocator, opts: preview.Options) void {
     defer self.shutdownSockets();
-    self.result = preview.run(self.io, &self.server.socket.interface, self.opts);
+    self.result = preview.run(allocator, self.io, &self.server.socket.interface, opts);
 }
 
 fn shutdownSockets(self: *Self) void {

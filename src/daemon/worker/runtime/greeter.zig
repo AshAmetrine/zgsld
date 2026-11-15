@@ -25,11 +25,10 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
         var empty_env = std.process.Environ.Map.init(runtime.allocator);
         defer empty_env.deinit();
         const authenticated = try runtime.openAuthSession(session_vt, &empty_env);
-        var envmap = try authenticated.env.clone(runtime.allocator);
-        defer envmap.deinit();
-        const user_info = try env_mod.applyUserEnv(authenticated.username, &envmap);
+        const envmap = authenticated.env;
+        const user_info = try env_mod.applyUserEnv(authenticated.username, envmap);
 
-        try env_mod.applyTermEnv(&envmap, runtime.env_map);
+        try env_mod.applyTermEnv(envmap, runtime.env_map);
         for (settings.launch.environment) |variable| {
             try envmap.put(variable.name, variable.value);
         }
@@ -44,7 +43,7 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
 
         break :blk try runtime.spawnSession(.{
             .session_info = session_info,
-            .envmap = &envmap,
+            .envmap = envmap,
             .user_info = user_info,
             .vt = session_vt,
             .tty_file = tty_file,

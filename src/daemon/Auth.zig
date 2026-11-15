@@ -40,7 +40,7 @@ pub const OpenSessionOptions = struct {
 pub const SessionInfo = struct {
     /// Both fields borrow backend storage until end.
     username: [:0]const u8,
-    env: *const std.process.Environ.Map,
+    env: * std.process.Environ.Map,
 };
 
 pub const VTable = struct {

@@ -85,13 +85,12 @@ pub const StartOptions = struct {
 /// Takes ownership of opts.tty_file on success.
 pub fn startSession(self: *const Runtime, opts: StartOptions) !Session {
     const authenticated = try self.openAuthSession(opts.vt, opts.env_map);
-    var environment = try authenticated.env.clone(self.allocator);
-    defer environment.deinit();
-    try env_mod.applyTermEnv(&environment, self.env_map);
-    const user_info = try env_mod.applyUserEnv(authenticated.username, &environment);
+    const environment = authenticated.env;
+    try env_mod.applyTermEnv(environment, self.env_map);
+    const user_info = try env_mod.applyUserEnv(authenticated.username, environment);
     return self.spawnSession(.{
         .session_info = opts.info,
-        .envmap = &environment,
+        .envmap = environment,
         .overrides = opts.env_map,
         .user_info = user_info,
         .vt = opts.vt,

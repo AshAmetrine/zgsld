@@ -12,7 +12,7 @@ interface: Auth = .{ .vtable = &.{
     .openSession = openSession,
     .end = end,
 } },
-arena: std.heap.ArenaAllocator,
+allocator: std.mem.Allocator,
 env: std.process.Environ.Map,
 purpose: Auth.Purpose = .login,
 pam: ?Pam = null,
@@ -23,7 +23,7 @@ cancelled: bool = false,
 authenticated: bool = false,
 
 pub fn init(allocator: std.mem.Allocator) Self {
-    return .{ .arena = .init(allocator), .env = .init(allocator) };
+    return .{ .allocator = allocator, .env = .init(allocator) };
 }
 
 pub fn auth(self: *Self) *Auth {
@@ -41,7 +41,7 @@ fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
     std.debug.assert(self.pam == null);
     self.purpose = opts.purpose;
     errdefer self.interface.end();
-    const allocator = self.arena.child_allocator;
+    const allocator = self.allocator;
     if (opts.purpose == .login) {
         try locale.restore(allocator, opts.host_env);
         if (opts.locale) |name| try locale.apply(name);
@@ -135,18 +135,16 @@ fn openSession(interface: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInf
     const username = try pam.getItem(.user) orelse return error.PamUserUnavailable;
     if (username.len == 0) return error.PamUserUnavailable;
     return .{
-        .username = try self.arena.allocator().dupeSentinel(u8, username, 0),
+        .username = username,
         .env = &self.env,
     };
 }
 
 fn end(interface: *Auth) void {
     const self: *Self = @fieldParentPtr("interface", interface);
-    const allocator = self.arena.child_allocator;
     if (self.pam) |*pam| pam.deinit();
     self.env.deinit();
-    self.arena.deinit();
-    self.* = .init(allocator);
+    self.* = .init(self.allocator);
 }
 
 fn conversation(_: std.mem.Allocator, msgs: pam_mod.Messages, self: *Self) !void {

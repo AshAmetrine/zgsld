@@ -87,6 +87,16 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .imports = &.{.{ .name = "ipc", .module = ipc_mod }},
     });
+    const login = b.createModule(.{
+        .root_source_file = b.path("src/Login.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "build_options", .module = build_options_mod },
+            .{ .name = "ipc", .module = ipc_mod },
+            .{ .name = "auth", .module = auth },
+        },
+    });
     const common = b.createModule(.{
         .root_source_file = b.path("src/common.zig"),
         .target = target,
@@ -107,6 +117,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
             .{ .name = "auth", .module = auth },
+            .{ .name = "login", .module = login },
         },
     });
     const daemon_options: std.Build.Module.CreateOptions = .{
@@ -117,6 +128,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
             .{ .name = "auth", .module = auth },
+            .{ .name = "login", .module = login },
             .{ .name = "vt", .module = vt_mod },
             .{ .name = "common", .module = common },
             .{ .name = "preview", .module = preview },
@@ -182,6 +194,8 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(&b.addRunArtifact(daemon_tests).step);
     test_step.dependOn(&b.addRunArtifact(ipc_tests).step);
     test_step.dependOn(&b.addRunArtifact(auth_tests).step);
+    const login_tests = b.addTest(.{ .name = "login", .root_module = login });
+    test_step.dependOn(&b.addRunArtifact(login_tests).step);
 
     const docs_obj = b.addObject(.{
         .name = "zgsld",
