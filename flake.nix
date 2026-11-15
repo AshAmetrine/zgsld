@@ -36,7 +36,7 @@
         system:
         zig2nix.outputs.zig-env.${system} {
           inherit nixpkgs;
-          zig = zig2nix.packages.${system}.zig-0_17_0;
+          zig = zig2nix.packages.${system}.zig-0_17_1;
           zls = zls-flake.packages.${system}.zls;
         };
       zgsldOverlay = final: _prev: {
