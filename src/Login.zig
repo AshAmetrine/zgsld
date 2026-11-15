@@ -1,6 +1,7 @@
 const std = @import("std");
 const ipc = @import("ipc");
 const Auth = @import("auth");
+const IpcConversation = @import("Login/IpcConversation.zig");
 const build_options = @import("build_options");
 const Login = @This();
 const log = std.log.scoped(.zgsld_login);
@@ -8,7 +9,7 @@ const log = std.log.scoped(.zgsld_login);
 allocator: std.mem.Allocator,
 io: std.Io,
 opts: Options,
-conversation: Auth.IpcConversation,
+conversation: IpcConversation,
 env: std.process.Environ.Map,
 authenticated: bool = false,
 event_buf: [4096]u8 = undefined,
@@ -18,12 +19,12 @@ pub const Options = struct {
     auth: *Auth,
     service_name: [:0]const u8,
     tty: [:0]const u8,
-    host_env: *const std.process.Environ.Map,
 };
 
 pub const Request = struct {
     info: ipc.SessionInfo,
-    env: *std.process.Environ.Map,
+    /// Owned by the caller. Free after spawning the session child.
+    env: std.process.Environ.Map,
 };
 
 /// Borrows options until deinit. Keep Login at a stable address during use.
@@ -43,8 +44,8 @@ pub fn deinit(self: *Login) void {
     self.* = undefined;
 }
 
-/// Returns borrowed request data, or null on disconnect. Authentication, environment,
-/// and event buffer remain alive until deinit or the next call, after session children stop.
+/// Returns a request with an owned environment, or null on disconnect. Authentication
+/// and the event buffer remain alive until deinit or the next call, after session children stop.
 /// Connection-owned request data also expires on the next connection read or close.
 pub fn nextSession(self: *Login) !?Request {
     self.endAttempt();
@@ -68,29 +69,18 @@ pub fn nextSession(self: *Login) !?Request {
             .start_auth => |request| {
                 if (self.authenticated) return error.UnexpectedEvent;
                 self.conversation.failure = null;
-                const backend = self.opts.auth;
-                backend.begin(.{
-                    .username = request.user,
-                    .service_name = self.opts.service_name,
-                    .tty = self.opts.tty,
-                    .host_env = self.opts.host_env,
-                    .locale = request.locale,
-                }) catch |err| {
-                    try self.reportInternalError(err);
-                    continue;
-                };
-                const result = backend.authenticate(self.conversation.interface()) catch |err| {
+                const result = self.authenticate(request.user, request.locale) catch |err| {
                     if (self.conversation.failure) |failure| {
                         if (failure != error.OutOfMemory) return failure;
                     }
                     try self.reportInternalError(err);
                     continue;
                 };
-                self.authenticated = result == .authenticated;
+                self.authenticated = result == .success;
                 if (!self.authenticated) self.endAttempt();
                 const reply: ipc.Event = switch (result) {
                     .cancelled => .login_cancelled,
-                    .authenticated, .rejected => .{
+                    .success, .rejected => .{
                         .auth_result = .{ .ok = self.authenticated },
                     },
                 };
@@ -109,11 +99,27 @@ pub fn nextSession(self: *Login) !?Request {
                     });
                     continue;
                 };
-                return .{ .info = info, .env = &self.env };
+                const env = self.env;
+                self.env = .init(self.allocator);
+                return .{ .info = info, .env = env };
             },
             else => return error.UnexpectedEvent,
         }
     }
+}
+
+fn authenticate(self: *Login, username: [:0]const u8, locale: ?[:0]const u8) !Auth.Result {
+    const backend = self.opts.auth;
+    try backend.begin(.{
+        .username = username,
+        .service_name = self.opts.service_name,
+        .tty = self.opts.tty,
+        .locale = locale,
+        .conversation = self.conversation.interface(),
+    });
+    const result = try backend.authenticate();
+    if (result != .success) return result;
+    return backend.authorize();
 }
 
 fn endAttempt(self: *Login) void {

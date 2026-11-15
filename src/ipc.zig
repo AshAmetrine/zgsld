@@ -1,6 +1,7 @@
 //! IPC events, connections and pluggable codecs for greeters and zgsld.
 
 const std = @import("std");
+const Auth = @import("auth");
 
 pub const cbor = @import("ipc/cbor.zig");
 pub const StreamConnection = @import("ipc/StreamConnection.zig");
@@ -48,30 +49,10 @@ pub const SessionEnvVar = struct {
 };
 
 /// Authentication prompt sent from zgsld to greeter.
-pub const AuthPrompt = struct {
-    echo: bool,
-    message: []const u8,
-};
+pub const AuthPrompt = Auth.Conversation.Prompt;
 
 /// Informational/error message sent from zgsld to greeter.
-pub const AuthMessage = struct {
-    is_error: bool,
-    message: []const u8,
-
-    pub fn info(msg: []const u8) AuthMessage {
-        return .{
-            .is_error = false,
-            .message = msg,
-        };
-    }
-
-    pub fn err(msg: []const u8) AuthMessage {
-        return .{
-            .is_error = true,
-            .message = msg,
-        };
-    }
-};
+pub const AuthMessage = Auth.Conversation.Message;
 
 /// Authentication response sent from greeter to zgsld.
 pub const AuthResponse = []const u8;

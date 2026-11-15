@@ -24,20 +24,20 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
         .auth = runtime.auth,
         .service_name = opts.service_name,
         .tty = tty,
-        .host_env = runtime.env_map,
     });
     // Authentication must outlive the session and all its children.
     defer login.deinit();
-    const request = try login.nextSession() orelse return;
-    if (signals.shutdownRequested()) return;
-    connection.interface.close(runtime.io);
-    const session_vt = runtime.resolveSessionVt(request.info.session_type);
     var session = blk: {
+        var request = try login.nextSession() orelse return;
+        defer request.env.deinit();
+        if (signals.shutdownRequested()) return;
+        connection.interface.close(runtime.io);
+        const session_vt = runtime.resolveSessionVt(request.info.session_type);
         const tty_file = try session_vt.openSessionTty(runtime.io);
         errdefer if (tty_file.handle > 2) tty_file.close(runtime.io);
         break :blk try runtime.startSession(.{
             .info = request.info,
-            .env_map = request.env,
+            .env_map = &request.env,
             .vt = session_vt,
             .tty_file = tty_file,
         });

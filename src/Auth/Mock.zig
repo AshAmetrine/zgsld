@@ -1,5 +1,4 @@
 const std = @import("std");
-const ipc = @import("ipc");
 const Auth = @import("../Auth.zig");
 const Mock = @This();
 const event_buf_size = 4096;
@@ -7,15 +6,15 @@ const event_buf_size = 4096;
 interface: Auth = .{ .vtable = &.{
     .begin = begin,
     .authenticate = authenticate,
+    .authorize = authorize,
     .openSession = openSession,
     .end = end,
 } },
 allocator: std.mem.Allocator,
 username: ?[:0]u8 = null,
 scenario: Scenario,
-env: std.process.Environ.Map,
-authenticated: bool = false,
-purpose: Auth.Purpose = .login,
+conv: ?Auth.Conversation = null,
+state: StepState = .{},
 
 pub const Options = struct {
     scenario: Scenario = .{},
@@ -26,7 +25,6 @@ pub fn init(allocator: std.mem.Allocator, opts: Options) Mock {
     return .{
         .allocator = allocator,
         .scenario = opts.scenario,
-        .env = .init(allocator),
     };
 }
 
@@ -44,41 +42,48 @@ fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
     std.debug.assert(self.username == null);
     if (std.mem.findScalar(u8, opts.username, 0) != null) return error.InvalidUsername;
     self.username = try self.allocator.dupeSentinel(u8, opts.username, 0);
-    self.purpose = opts.purpose;
+    self.conv = opts.conversation;
 }
 
-fn authenticate(interface: *Auth, conv: Auth.Conversation) !Auth.Result {
+fn authenticate(interface: *Auth) !Auth.Result {
     const self: *Mock = @fieldParentPtr("interface", interface);
-    self.authenticated = self.runAuth(conv) catch |err| switch (err) {
+    return authResult(self.runAuth());
+}
+
+fn authorize(interface: *Auth) !Auth.Result {
+    const self: *Mock = @fieldParentPtr("interface", interface);
+    defer self.state.clear();
+    return authResult(runSteps(self.conv, self.scenario.post_auth_steps, &self.state));
+}
+
+fn authResult(result: anyerror!bool) !Auth.Result {
+    const success = result catch |err| switch (err) {
         error.AuthCancelled => return .cancelled,
         else => return err,
     };
-    return if (self.authenticated) .authenticated else .rejected;
+    return if (success) .success else .rejected;
 }
 
-fn runAuth(self: *Mock, conv: Auth.Conversation) !bool {
-    var state: StepState = .{};
-    defer std.crypto.secureZero(u8, &state.previous_response_buf);
-    if (!try runSteps(conv, self.scenario.authenticate_steps, &state)) return false;
+fn runAuth(self: *Mock) !bool {
+    if (!try runSteps(self.conv, self.scenario.authenticate_steps, &self.state)) return false;
     if (self.scenario.expected_user) |expected| {
         if (!std.mem.eql(u8, expected, self.username.?)) return false;
     }
-    return runSteps(conv, self.scenario.post_auth_steps, &state);
+    return true;
 }
 
 fn openSession(interface: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInfo {
     const self: *Mock = @fieldParentPtr("interface", interface);
-    if (self.purpose != .greeter and !self.authenticated) return error.NotAuthenticated;
-    const env = try opts.env.clone(self.allocator);
-    self.env.deinit();
-    self.env = env;
-    return .{ .username = self.username.?, .env = &self.env };
+    var env = std.process.Environ.Map.init(self.allocator);
+    errdefer env.deinit();
+    for (opts.env) |variable| try env.put(variable.name, variable.value);
+    return .{ .username = self.username.?, .env = env };
 }
 
 fn end(interface: *Auth) void {
     const self: *Mock = @fieldParentPtr("interface", interface);
-    self.env.deinit();
     if (self.username) |username| self.allocator.free(username);
+    self.state.clear();
     self.* = .init(self.allocator, .{ .scenario = self.scenario });
 }
 
@@ -121,16 +126,16 @@ pub const ExpectedResponse = union(enum) {
 
 pub const ChallengeOptions = struct {
     echo: bool = false,
-    on_failure: []const ipc.AuthMessage = &.{},
+    on_failure: []const Auth.Conversation.Message = &.{},
 };
 
 pub const Step = union(enum) {
     internal_error: void,
-    auth_message: ipc.AuthMessage,
+    auth_message: Auth.Conversation.Message,
     auth_challenge: struct {
-        request: ipc.AuthPrompt,
+        request: Auth.Conversation.Prompt,
         expected_response: ExpectedResponse,
-        on_failure: []const ipc.AuthMessage = &.{},
+        on_failure: []const Auth.Conversation.Message = &.{},
     },
     retry_block: struct {
         attempts: usize,
@@ -180,6 +185,11 @@ const StepState = struct {
     previous_response_buf: [event_buf_size]u8 = undefined,
     previous_response_len: ?usize = null,
 
+    fn clear(self: *StepState) void {
+        std.crypto.secureZero(u8, &self.previous_response_buf);
+        self.previous_response_len = null;
+    }
+
     fn previousResponse(self: *const StepState) ?[]const u8 {
         const len = self.previous_response_len orelse return null;
         return self.previous_response_buf[0..len];
@@ -192,14 +202,15 @@ const StepState = struct {
     }
 };
 
-fn runSteps(conv: Auth.Conversation, steps: []const Step, state: *StepState) !bool {
+fn runSteps(conv: ?Auth.Conversation, steps: []const Step, state: *StepState) !bool {
     for (steps) |step| switch (step) {
         .internal_error => return error.MockFailure,
-        .auth_message => |message| try conv.message(conv.ctx, message),
+        .auth_message => |message| if (conv) |c| try c.message(c.ctx, message),
         .auth_challenge => |challenge| {
+            const c = conv orelse return error.PromptNotExpected;
             var buf: [event_buf_size]u8 = undefined;
             defer std.crypto.secureZero(u8, &buf);
-            const response = try conv.prompt(conv.ctx, challenge.request, &buf);
+            const response = try c.prompt(c.ctx, challenge.request, &buf);
             const matches = switch (challenge.expected_response) {
                 .value => |expected| std.mem.eql(u8, response, expected),
                 .any => true,
@@ -210,7 +221,7 @@ fn runSteps(conv: Auth.Conversation, steps: []const Step, state: *StepState) !bo
                 },
             };
             if (!matches) {
-                for (challenge.on_failure) |message| try conv.message(conv.ctx, message);
+                for (challenge.on_failure) |message| try c.message(c.ctx, message);
                 return false;
             }
             state.setPreviousResponse(response);

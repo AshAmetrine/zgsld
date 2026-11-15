@@ -1,6 +1,5 @@
 const std = @import("std");
 const ipc = @import("ipc");
-const Auth = @import("auth");
 const Runtime = @import("Runtime.zig");
 
 pub const RunOpts = struct {
@@ -14,17 +13,11 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     try runtime.beginAuth(.{
         .username = opts.user,
         .service_name = opts.service_name,
-        .purpose = .autologin,
         .vt = session_vt,
     });
     defer runtime.auth.end();
-    const no_conversation: Auth.Conversation = .{
-        .ctx = undefined,
-        .prompt = unexpectedPrompt,
-        .message = discardMessage,
-    };
-    switch (try runtime.auth.authenticate(no_conversation)) {
-        .authenticated => {},
+    switch (try runtime.auth.authorize()) {
+        .success => {},
         .rejected => return error.AuthRejected,
         .cancelled => return error.AuthCancelled,
     }
@@ -49,9 +42,3 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
 
     try session.wait();
 }
-
-fn unexpectedPrompt(_: *anyopaque, _: ipc.AuthPrompt, _: []u8) ![]const u8 {
-    return error.PromptNotExpected;
-}
-
-fn discardMessage(_: *anyopaque, _: ipc.AuthMessage) !void {}

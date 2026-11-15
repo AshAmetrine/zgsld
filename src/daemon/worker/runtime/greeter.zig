@@ -11,7 +11,6 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
     try runtime.beginAuth(.{
         .username = settings.username,
         .service_name = value.service_name,
-        .purpose = .greeter,
         .vt = session_vt,
     });
     defer runtime.auth.end();
@@ -22,10 +21,9 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
         var tty_file = try session_vt.openSessionTty(runtime.io);
         errdefer if (tty_file.handle > 2) tty_file.close(runtime.io);
 
-        var empty_env = std.process.Environ.Map.init(runtime.allocator);
-        defer empty_env.deinit();
-        const authenticated = try runtime.openAuthSession(session_vt, &empty_env);
-        const envmap = authenticated.env;
+        var authenticated = try runtime.openAuthSession(session_vt, null, .greeter);
+        defer authenticated.env.deinit();
+        const envmap = &authenticated.env;
         const user_info = try env_mod.applyUserEnv(authenticated.username, envmap);
 
         try env_mod.applyTermEnv(envmap, runtime.env_map);

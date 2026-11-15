@@ -75,17 +75,19 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
     }).module("zbor");
+    const auth = b.createModule(.{
+        .root_source_file = b.path("src/Auth.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     const ipc_mod = b.addModule("ipc", .{
         .root_source_file = b.path("src/ipc.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zbor", .module = zbor }},
-    });
-    const auth = b.createModule(.{
-        .root_source_file = b.path("src/daemon/Auth.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "ipc", .module = ipc_mod }},
+        .imports = &.{
+            .{ .name = "zbor", .module = zbor },
+            .{ .name = "auth", .module = auth },
+        },
     });
     const login = b.createModule(.{
         .root_source_file = b.path("src/Login.zig"),

@@ -38,7 +38,6 @@ pub const AuthOptions = struct {
     username: [:0]const u8,
     service_name: [:0]const u8,
     locale: ?[:0]const u8 = null,
-    purpose: Auth.Purpose = .login,
     vt: Vt,
 };
 
@@ -49,16 +48,15 @@ pub fn beginAuth(self: *const Runtime, opts: AuthOptions) !void {
         .username = opts.username,
         .service_name = opts.service_name,
         .tty = tty_path,
-        .host_env = self.env_map,
         .locale = opts.locale,
-        .purpose = opts.purpose,
     });
 }
 
 pub fn openAuthSession(
     self: *const Runtime,
     vt: Vt,
-    env: *const std.process.Environ.Map,
+    env: ?*const std.process.Environ.Map,
+    class: enum { user, greeter },
 ) !Auth.SessionInfo {
     var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty_path = try vt.resolveTtyDevicePath(self.io, &tty_buf);
@@ -67,12 +65,38 @@ pub fn openAuthSession(
         self.env_map.get("XDG_SEAT") orelse "seat0"
     else
         null;
-    return self.auth.openSession(.{
+    const desktop_keys = [_][]const u8{
+        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
+    };
+    var env_buf: [desktop_keys.len + 3]Auth.EnvVar = undefined;
+    var variables: std.ArrayList(Auth.EnvVar) = .initBuffer(&env_buf);
+    variables.appendAssumeCapacity(.{ .name = "XDG_SESSION_CLASS", .value = @tagName(class) });
+    if (env) |environment| {
+        for (desktop_keys) |key| {
+            if (environment.get(key)) |value| {
+                variables.appendAssumeCapacity(.{ .name = key, .value = value });
+            }
+        }
+    }
+    var number_buf: [3]u8 = undefined;
+    if (number) |value| {
+        variables.appendAssumeCapacity(.{
+            .name = "XDG_VTNR",
+            .value = try std.mem.print(&number_buf, "{d}", .{value}),
+        });
+    }
+    if (seat) |value| {
+        variables.appendAssumeCapacity(.{ .name = "XDG_SEAT", .value = value });
+    }
+    var session = try self.auth.openSession(.{
         .tty = tty_path,
-        .env = env,
-        .seat = seat,
-        .vt_number = number,
+        .env = variables.items,
     });
+    if (class == .user and seat == null) {
+        _ = session.env.swapRemove("XDG_SEAT");
+        _ = session.env.swapRemove("XDG_VTNR");
+    }
+    return session;
 }
 
 pub const StartOptions = struct {
@@ -84,8 +108,9 @@ pub const StartOptions = struct {
 
 /// Takes ownership of opts.tty_file on success.
 pub fn startSession(self: *const Runtime, opts: StartOptions) !Session {
-    const authenticated = try self.openAuthSession(opts.vt, opts.env_map);
-    const environment = authenticated.env;
+    var authenticated = try self.openAuthSession(opts.vt, opts.env_map, .user);
+    defer authenticated.env.deinit();
+    const environment = &authenticated.env;
     try env_mod.applyTermEnv(environment, self.env_map);
     const user_info = try env_mod.applyUserEnv(authenticated.username, environment);
     return self.spawnSession(.{

@@ -24,19 +24,17 @@ pub fn run(
 ) !void {
     var mock = Mock.init(allocator, .{ .scenario = options });
     defer mock.deinit();
-    var host_env = std.process.Environ.Map.init(allocator);
-    defer host_env.deinit();
     var login = Login.init(allocator, io, .{
         .connection = connection,
         .auth = mock.auth(),
         .service_name = "",
         .tty = "",
-        .host_env = &host_env,
     });
     defer login.deinit();
-    _ = (login.nextSession() catch |err| switch (err) {
+    var request = (login.nextSession() catch |err| switch (err) {
         error.UnexpectedEvent => return error.UnexpectedPreviewEvent,
         else => return err,
     }) orelse return;
+    defer request.env.deinit();
     try connection.writeEvent(io, &.session_accepted);
 }

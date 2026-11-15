@@ -1,6 +1,6 @@
 const std = @import("std");
 const ipc = @import("ipc");
-const Auth = @import("../../Auth.zig");
+const Auth = @import("auth");
 const IpcConversation = @This();
 
 io: std.Io,
@@ -11,7 +11,7 @@ pub fn interface(self: *IpcConversation) Auth.Conversation {
     return .{ .ctx = self, .prompt = prompt, .message = message };
 }
 
-fn prompt(ctx: *anyopaque, request: ipc.AuthPrompt, response_buf: []u8) ![]const u8 {
+fn prompt(ctx: *anyopaque, request: Auth.Conversation.Prompt, response_buf: []u8) ![]const u8 {
     const self: *IpcConversation = @ptrCast(@alignCast(ctx));
     return self.requestResponse(request, response_buf) catch |err| {
         if (err != error.AuthCancelled) self.failure = err;
@@ -19,7 +19,7 @@ fn prompt(ctx: *anyopaque, request: ipc.AuthPrompt, response_buf: []u8) ![]const
     };
 }
 
-fn requestResponse(self: *IpcConversation, request: ipc.AuthPrompt, buf: []u8) ![]const u8 {
+fn requestResponse(self: *IpcConversation, request: Auth.Conversation.Prompt, buf: []u8) ![]const u8 {
     try self.connection.writeEvent(self.io, &.{ .auth_prompt = request });
     const event = try self.connection.readEvent(self.io, buf);
     return switch (event) {
@@ -34,7 +34,7 @@ fn requestResponse(self: *IpcConversation, request: ipc.AuthPrompt, buf: []u8) !
     };
 }
 
-fn message(ctx: *anyopaque, info: ipc.AuthMessage) !void {
+fn message(ctx: *anyopaque, info: Auth.Conversation.Message) !void {
     const self: *IpcConversation = @ptrCast(@alignCast(ctx));
     self.connection.writeEvent(self.io, &.{ .auth_message = info }) catch |err| {
         self.failure = err;

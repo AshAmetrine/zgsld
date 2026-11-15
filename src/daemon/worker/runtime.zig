@@ -33,8 +33,8 @@ pub fn run(
         return runWithAuth(gpa, io, environ_map, opts, backend);
     }
     if (comptime build_options.native_auth) {
-        const NativeAuth = @import("../Auth/Native.zig").Backend;
-        var backend = NativeAuth.init(gpa);
+        const NativeAuth = @import("../../Auth/Native.zig").Backend;
+        var backend = NativeAuth.init(gpa, .{ .environ = environ_map });
         defer backend.deinit();
         return runWithAuth(gpa, io, environ_map, opts, backend.auth());
     }

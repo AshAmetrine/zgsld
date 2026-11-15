@@ -4,26 +4,28 @@ const Auth = @import("auth");
 const locale = @import("Pam/locale.zig");
 const Self = @This();
 const Pam = pam_mod.Pam(Self);
-const log = std.log.scoped(.zgsld_worker);
 
 interface: Auth = .{ .vtable = &.{
     .begin = begin,
     .authenticate = authenticate,
+    .authorize = authorize,
     .openSession = openSession,
     .end = end,
 } },
 allocator: std.mem.Allocator,
-env: std.process.Environ.Map,
-purpose: Auth.Purpose = .login,
+options: Options,
 pam: ?Pam = null,
 conv_state: Pam.ConvState = undefined,
 conv: ?Auth.Conversation = null,
 conv_error: ?anyerror = null,
-cancelled: bool = false,
-authenticated: bool = false,
 
-pub fn init(allocator: std.mem.Allocator) Self {
-    return .{ .allocator = allocator, .env = .init(allocator) };
+pub const Options = struct {
+    /// Borrowed until deinit; used to restore the locale before each attempt.
+    environ: *const std.process.Environ.Map,
+};
+
+pub fn init(allocator: std.mem.Allocator, opts: Options) Self {
+    return .{ .allocator = allocator, .options = opts };
 }
 
 pub fn auth(self: *Self) *Auth {
@@ -39,15 +41,11 @@ pub fn deinit(self: *Self) void {
 fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
     const self: *Self = @fieldParentPtr("interface", interface);
     std.debug.assert(self.pam == null);
-    self.purpose = opts.purpose;
+    self.conv = opts.conversation;
     errdefer self.interface.end();
     const allocator = self.allocator;
-    if (opts.purpose == .login) {
-        try locale.restore(allocator, opts.host_env);
-        if (opts.locale) |name| try locale.apply(name);
-    } else if (std.c.setlocale(locale.all, "") == null) {
-        log.warn("Failed to initialize locale", .{});
-    }
+    try locale.restore(allocator, self.options.environ);
+    if (opts.locale) |name| try locale.apply(name);
     self.conv_state = .{ .conv = conversation, .ctx = self };
     self.pam = try Pam.init(allocator, .{
         .service_name = opts.service_name,
@@ -57,14 +55,22 @@ fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
     try self.pam.?.setItem(.tty, opts.tty);
 }
 
-fn authenticate(interface: *Auth, conv: Auth.Conversation) !Auth.Result {
+fn authenticate(interface: *Auth) !Auth.Result {
     const self: *Self = @fieldParentPtr("interface", interface);
-    std.debug.assert(self.purpose != .greeter);
-    // Autologin retains the old noninteractive conversation policy.
-    if (self.purpose == .login) self.conv = conv;
-    self.authenticateUser() catch |err| {
-        if (self.cancelled) return .cancelled;
-        if (self.conv_error) |failure| return failure;
+    return self.authResult(self.check(self.pam.?.authenticate(.{})));
+}
+
+fn authorize(interface: *Auth) !Auth.Result {
+    const self: *Self = @fieldParentPtr("interface", interface);
+    return self.authResult(self.authorizeUser());
+}
+
+fn authResult(self: *Self, result: anyerror!void) !Auth.Result {
+    result catch |err| {
+        if (self.conv_error) |failure| return switch (failure) {
+            error.AuthCancelled => .cancelled,
+            else => failure,
+        };
         return switch (err) {
             error.AuthError,
             error.UserUnknown,
@@ -77,81 +83,70 @@ fn authenticate(interface: *Auth, conv: Auth.Conversation) !Auth.Result {
             else => err,
         };
     };
-    self.authenticated = true;
-    return .authenticated;
+    return .success;
 }
 
-fn authenticateUser(self: *Self) !void {
+fn authorizeUser(self: *Self) !void {
     const pam = &self.pam.?;
-    if (self.purpose == .login) {
-        try self.check(pam.authenticate(.{}));
-        self.check(pam.accountMgmt(.{})) catch |err| switch (err) {
-            error.NewAuthTokenRequired => try self.check(pam.changeAuthToken(.{
+    self.check(pam.accountMgmt(.{})) catch |err| switch (err) {
+        error.NewAuthTokenRequired => {
+            // Noninteractive callers cannot satisfy a required password change.
+            if (self.conv == null) return err;
+            try self.check(pam.changeAuthToken(.{
                 .change_expired_authtok = true,
-            })),
-            else => return err,
-        };
-    } else {
-        try self.check(pam.accountMgmt(.{}));
-    }
+            }));
+        },
+        else => return err,
+    };
     try self.check(pam.setCred(.{ .action = .establish }));
 }
 
 fn check(self: *Self, result: pam_mod.PamError!void) !void {
-    if (self.cancelled) return error.AuthCancelled;
     if (self.conv_error) |err| return err;
     return result;
 }
 
 fn openSession(interface: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInfo {
     const self: *Self = @fieldParentPtr("interface", interface);
-    if (self.purpose != .greeter and !self.authenticated) return error.NotAuthenticated;
     const pam = &self.pam.?;
     std.debug.assert(!pam.session_open);
     try pam.setItem(.tty, opts.tty);
-    if (self.purpose != .greeter) {
-        for ([_][]const u8{
-            "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
-        }) |key| {
-            if (opts.env.get(key)) |value| try pam.putEnvAlloc(key, value);
-        }
+    var env_buf: [256]u8 = undefined;
+    var env_allocator: std.heap.BufferFirstAllocator = .init(&env_buf, self.allocator);
+    const allocator = env_allocator.allocator();
+    for (opts.env) |variable| {
+        const assignment = try std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}={s}",
+            .{ variable.name, variable.value },
+            0,
+        );
+        defer allocator.free(assignment);
+        try pam.putEnv(assignment);
     }
-    if (opts.vt_number) |number| {
-        var buf: [3]u8 = undefined;
-        try pam.putEnvAlloc("XDG_VTNR", try std.mem.print(&buf, "{d}", .{number}));
-    }
-    if (opts.seat) |seat| try pam.putEnvAlloc("XDG_SEAT", seat);
-    try pam.putEnv(if (self.purpose == .greeter)
-        "XDG_SESSION_CLASS=greeter"
-    else
-        "XDG_SESSION_CLASS=user");
     try self.check(pam.openSession(.{}));
-    try pam.addEnvListToMap(&self.env);
-    if (self.purpose != .greeter and opts.seat == null) {
-        _ = self.env.swapRemove("XDG_SEAT");
-        _ = self.env.swapRemove("XDG_VTNR");
-    }
     // PAM may change the account during authentication or session setup.
     const username = try pam.getItem(.user) orelse return error.PamUserUnavailable;
     if (username.len == 0) return error.PamUserUnavailable;
     return .{
         .username = username,
-        .env = &self.env,
+        .env = try pam.createEnvListMap(),
     };
 }
 
 fn end(interface: *Auth) void {
     const self: *Self = @fieldParentPtr("interface", interface);
     if (self.pam) |*pam| pam.deinit();
-    self.env.deinit();
-    self.* = .init(self.allocator);
+    self.* = .init(self.allocator, self.options);
 }
 
 fn conversation(_: std.mem.Allocator, msgs: pam_mod.Messages, self: *Self) !void {
-    if (self.cancelled) return error.Abort;
-    if (self.conv_error) |err| return err;
+    if (self.conv_error) |err| return switch (err) {
+        error.AuthCancelled => error.Abort,
+        else => err,
+    };
     self.respond(msgs) catch |err| {
-        if (err == error.AuthCancelled) self.cancelled = true else self.conv_error = err;
+        self.conv_error = err;
         return err;
     };
 }
