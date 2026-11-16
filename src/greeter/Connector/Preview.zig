@@ -1,0 +1,122 @@
+const std = @import("std");
+const ipc = @import("ipc");
+const Mock = @import("auth").Mock;
+const Login = @import("login");
+const common = @import("common");
+const Connector = @import("../Connector.zig");
+const ProcessContext = common.ProcessContext;
+const Preview = @This();
+const log = std.log.scoped(.zgsld);
+
+interface: Connector = .{ .connectFn = connectInterface },
+process: ProcessContext,
+options: Options,
+client: Endpoint = undefined,
+server: Endpoint = undefined,
+thread: ?std.Thread = null,
+
+pub const password_auth_steps = Mock.password_auth_steps;
+pub const change_auth_token_steps = Mock.change_auth_token_steps;
+pub const Step = Mock.Step;
+pub const ExpectedResponse = Mock.ExpectedResponse;
+pub const ChallengeOptions = Mock.ChallengeOptions;
+pub const Scenario = Mock.Scenario;
+
+pub const Codecs = struct {
+    greeter: *ipc.Codec,
+    daemon: *ipc.Codec,
+};
+
+pub const Options = struct {
+    codecs: ?Codecs = null,
+    preview: Scenario = .{},
+};
+
+const Endpoint = struct {
+    read_buf: [4096]u8 = undefined,
+    write_buf: [4096]u8 = undefined,
+    socket: ipc.StreamConnection,
+
+    fn init(self: *Endpoint, io: std.Io, file: std.Io.File, codec: *ipc.Codec) void {
+        self.socket.initSocket(io, file, &self.read_buf, &self.write_buf, .{ .codec = codec });
+    }
+};
+
+/// Scenario data and codecs are borrowed until deinit. Resources start on connect.
+pub fn init(process: ProcessContext, opts: Options) Preview {
+    return .{ .process = process, .options = opts };
+}
+
+pub fn deinit(self: *Preview) void {
+    const thread = self.thread orelse return;
+    self.shutdownSockets();
+    thread.join();
+    self.client.socket.interface.close(self.process.io);
+    self.server.socket.interface.close(self.process.io);
+    self.thread = null;
+}
+
+/// Keep this connector at a stable address until deinit, after all connection I/O
+/// and interruption callers have finished.
+pub fn connect(self: *Preview) !*ipc.Connection {
+    if (self.thread == null) {
+        const io = self.process.io;
+        const fds = try common.SocketPair.init();
+        errdefer fds.parent.close(io);
+        errdefer fds.child.close(io);
+
+        const codecs = self.options.codecs orelse Codecs{
+            .greeter = &ipc.cbor.interface,
+            .daemon = &ipc.cbor.interface,
+        };
+        self.client.init(io, fds.child, codecs.greeter);
+        self.server.init(io, fds.parent, codecs.daemon);
+        self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{self});
+    }
+    return &self.client.socket.interface;
+}
+
+fn connectInterface(interface: *Connector, _: std.Io) !*ipc.Connection {
+    const self: *Preview = @fieldParentPtr("interface", interface);
+    return self.connect();
+}
+
+fn ipcThreadMain(self: *Preview) void {
+    const result = run(
+        self.process.gpa,
+        self.process.io,
+        &self.server.socket.interface,
+        self.options.preview,
+    );
+    self.shutdownSockets();
+    result catch |err| log.err("Preview failed: {s}", .{@errorName(err)});
+}
+
+fn run(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    connection: *ipc.Connection,
+    options: Scenario,
+) !void {
+    var mock = Mock.init(allocator, .{ .scenario = options });
+    defer mock.deinit();
+    var login = Login.init(allocator, io, .{
+        .connection = connection,
+        .auth = mock.auth(),
+        .service_name = "",
+        .tty = "",
+    });
+    defer login.deinit();
+    var request = (login.nextSession() catch |err| switch (err) {
+        error.UnexpectedEvent => return error.UnexpectedPreviewEvent,
+        else => return err,
+    }) orelse return;
+    defer request.env.deinit();
+    try connection.writeEvent(io, &.session_accepted);
+}
+
+fn shutdownSockets(self: *Preview) void {
+    // Wake either endpoint before joining; storage and files remain alive until then.
+    self.client.socket.interface.interrupt(self.process.io);
+    self.server.socket.interface.interrupt(self.process.io);
+}

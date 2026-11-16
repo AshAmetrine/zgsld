@@ -6,12 +6,9 @@ pub const ProcessContext = common.ProcessContext;
 pub const Worker = common.Worker;
 pub const Auth = @import("auth");
 pub const Config = common.Config;
-pub const Greeter = @import("greeter/Greeter.zig");
 pub const Connector = @import("greeter/Connector.zig");
 pub const ipc = @import("ipc");
-pub const preview = @import("preview");
 
-/// Helpers for desktop files
 pub const desktop = @import("greeter/desktop.zig");
 pub const users = @import("greeter/users.zig");
 
@@ -20,16 +17,41 @@ test {
     _ = users;
 }
 
-pub const RunOptions = struct {
-    greeter: *const fn (ProcessContext) anyerror!void,
-    worker: ?*const fn (Worker) anyerror!void = null,
+pub const DispatchOptions = struct {
+    greeter: *const fn (std.process.Init) anyerror!void,
+    daemon: Daemon = .{},
+
+    pub const Daemon = struct {
+        run: ?*const fn (std.process.Init) anyerror!void = null,
+        worker: ?*const fn (std.process.Init, Worker) anyerror!void = null,
+    };
 };
 
-/// Dispatches embedded workers before entering application startup.
-pub fn run(init: std.process.Init, opts: RunOptions) !void {
-    const process = ProcessContext.fromInit(&init);
+/// Dispatches workers, the embedded daemon, or the greeter before application setup.
+pub fn dispatch(init: std.process.Init, opts: DispatchOptions) !void {
     if (build_options.embed_daemon) {
-        if (try daemon.runWorkerWithCallback(process, opts.worker)) return;
+        return daemon.dispatch(init, .{
+            .daemon = opts.daemon.run orelse defaultDaemon,
+            .greeter = opts.greeter,
+            .worker = opts.daemon.worker,
+        });
     }
-    try opts.greeter(process);
+    try opts.greeter(init);
+}
+
+fn defaultDaemon(init: std.process.Init) !void {
+    try runEmbedded(.fromInit(&init), .{});
+}
+
+pub const EmbeddedOptions = struct {
+    config: Config = .{},
+};
+
+/// Runs the embedded daemon, relaunching this executable as its greeter.
+/// Configuration is borrowed until return.
+pub fn runEmbedded(process: ProcessContext, opts: EmbeddedOptions) !void {
+    if (build_options.embed_daemon) {
+        return @import("greeter/embedded.zig").run(process, opts.config);
+    }
+    return error.EmbeddedDaemonDisabled;
 }

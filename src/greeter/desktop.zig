@@ -1,3 +1,4 @@
+//! Helpers for iterating and parsing desktop files
 const std = @import("std");
 pub const Entry = @import("desktop/Entry.zig");
 

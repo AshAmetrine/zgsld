@@ -1,6 +1,5 @@
 const std = @import("std");
 pub const ipc = @import("ipc");
-pub const preview = @import("preview");
 pub const Auth = @import("auth");
 pub const Worker = @import("common").Worker;
 pub const Endpoint = @import("daemon/Endpoint.zig");
@@ -20,30 +19,36 @@ pub const RunOptions = struct {
     config: Config,
 };
 
-/// Handles child processes started by the daemon to run greeters and user sessions
-/// Call this before anything else in `main`.
-/// Continue normal startup if it returns false. Otherwise, return from `main`.
-pub fn runWorkerIfRequested(process: ProcessContext) !bool {
-    return runWorkerWithCallback(process, null);
-}
+pub const WorkerCallback = *const fn (std.process.Init, Worker) anyerror!void;
 
-pub const WorkerCallback = *const fn (Worker) anyerror!void;
+pub const DispatchOptions = struct {
+    daemon: *const fn (std.process.Init) anyerror!void,
+    greeter: ?*const fn (std.process.Init) anyerror!void = null,
+    worker: ?WorkerCallback = null,
+};
 
-pub fn runWorkerWithCallback(process: ProcessContext, callback: ?WorkerCallback) !bool {
-    const opts = try worker.runtime.parseEnv(process.environ_map) orelse return false;
-    var execution: WorkerExecution = .{ .process = process, .opts = opts };
-    const requested: Worker = .{
-        .process = process,
-        .context = &execution,
-        .runFn = WorkerExecution.run,
-    };
-    if (callback) |run_worker| {
-        try run_worker(requested);
+/// Dispatches workers first, then the supplied greeter for an inherited socket,
+/// or the daemon. Without a greeter callback, normal startup always enters the daemon.
+pub fn dispatch(init: std.process.Init, opts: DispatchOptions) !void {
+    if (try worker.runtime.parseEnv(init.environ_map)) |worker_opts| {
+        const run_worker = opts.worker orelse
+            return worker.runtime.run(init.gpa, init.io, init.environ_map, worker_opts, null);
+        var execution: WorkerExecution = .{
+            .process = .fromInit(&init),
+            .opts = worker_opts,
+        };
+        const requested: Worker = .{
+            .context = &execution,
+            .runFn = WorkerExecution.run,
+        };
+        try run_worker(init, requested);
         if (!execution.started) return error.WorkerNotRun;
-    } else {
-        try requested.run(.{});
+        return;
     }
-    return true;
+    if (opts.greeter) |run_greeter| {
+        if (init.environ_map.contains("ZGSLD_SOCK")) return run_greeter(init);
+    }
+    return opts.daemon(init);
 }
 
 const WorkerExecution = struct {

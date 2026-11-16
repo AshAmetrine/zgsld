@@ -111,17 +111,6 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "auth", .module = auth },
         },
     });
-    const preview = b.createModule(.{
-        .root_source_file = b.path("src/preview.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "build_options", .module = build_options_mod },
-            .{ .name = "ipc", .module = ipc_mod },
-            .{ .name = "auth", .module = auth },
-            .{ .name = "login", .module = login },
-        },
-    });
     const daemon_options: std.Build.Module.CreateOptions = .{
         .root_source_file = b.path("src/daemon.zig"),
         .target = target,
@@ -133,7 +122,6 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "login", .module = login },
             .{ .name = "vt", .module = vt_mod },
             .{ .name = "common", .module = common },
-            .{ .name = "preview", .module = preview },
             .{ .name = "zbor", .module = zbor },
         },
     };
@@ -150,9 +138,9 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
             .{ .name = "common", .module = common },
-            .{ .name = "preview", .module = preview },
             .{ .name = "goose", .module = goose.module("goose") },
             .{ .name = "auth", .module = auth },
+            .{ .name = "login", .module = login },
         },
     };
     const greeter = b.addModule("greeter", greeter_options);

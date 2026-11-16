@@ -16,8 +16,10 @@ const clap_param_str =
 ;
 
 pub fn main(init: std.process.Init) !void {
-    if (try daemon.runWorkerIfRequested(.fromInit(&init))) return;
+    try daemon.dispatch(init, .{ .daemon = runDaemon });
+}
 
+fn runDaemon(init: std.process.Init) !void {
     const allocator = init.gpa;
     const params = comptime clap.parseParamsComptime(clap_param_str);
     var diag = clap.Diagnostic{};
@@ -48,7 +50,11 @@ pub fn main(init: std.process.Init) !void {
     defer conf_ini.deinit();
 
     const config_path = res.args.config orelse "/etc/zgsld/zgsld.ini";
-    var config = conf_ini.readFileToStruct(init.io, config_path, .{ .convert = convertIniValue }) catch |err| switch (err) {
+    var config = conf_ini.readFileToStruct(
+        init.io,
+        config_path,
+        .{ .convert = convertIniValue },
+    ) catch |err| switch (err) {
         error.FileNotFound => {
             log.err("Config file not found: {s}", .{config_path});
             return error.MissingConfig;

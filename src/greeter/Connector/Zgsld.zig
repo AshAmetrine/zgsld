@@ -6,7 +6,7 @@ const fd_utils = @import("common").fd;
 
 const Zgsld = @This();
 
-interface: Connector = .{ .connect = connectInterface },
+interface: Connector = .{ .connectFn = connectInterface },
 
 process: ProcessContext,
 initialized: bool = false,
@@ -24,10 +24,11 @@ pub fn deinit(self: *Zgsld) void {
     self.initialized = false;
 }
 
-pub fn connect(self: *Zgsld) !?*ipc.Connection {
+/// The connection borrows this connector's storage until deinit; keep it at a stable address.
+pub fn connect(self: *Zgsld) !*ipc.Connection {
     if (!self.initialized) {
         const socket = self.process.environ_map.get("ZGSLD_SOCK") orelse
-            return null;
+            return error.MissingZgsldSock;
         const fd = try std.fmt.parseInt(std.posix.fd_t, socket, 10);
         const file: std.Io.File = .{
             .handle = fd,
@@ -45,5 +46,5 @@ pub fn connect(self: *Zgsld) !?*ipc.Connection {
 
 fn connectInterface(interface: *Connector, _: std.Io) !*ipc.Connection {
     const self: *Zgsld = @fieldParentPtr("interface", interface);
-    return (try self.connect()) orelse error.MissingZgsldSock;
+    return self.connect();
 }
