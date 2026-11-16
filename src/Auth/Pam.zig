@@ -3,7 +3,7 @@ const pam_mod = @import("pam");
 const Auth = @import("auth");
 const locale = @import("Pam/locale.zig");
 const Self = @This();
-const Pam = pam_mod.Pam(Self);
+const Pam = pam_mod.Pam(Conversation);
 
 interface: Auth = .{ .vtable = &.{
     .begin = begin,
@@ -16,8 +16,7 @@ allocator: std.mem.Allocator,
 options: Options,
 pam: ?Pam = null,
 conv_state: Pam.ConvState = undefined,
-conv: ?Auth.Conversation = null,
-conv_error: ?anyerror = null,
+conversation: Conversation = .{},
 
 pub const Options = struct {
     /// Borrowed until deinit; used to restore the locale before each attempt.
@@ -41,12 +40,12 @@ pub fn deinit(self: *Self) void {
 fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
     const self: *Self = @fieldParentPtr("interface", interface);
     std.debug.assert(self.pam == null);
-    self.conv = opts.conversation;
+    self.conversation = .{ .interface = opts.conversation };
     errdefer self.interface.end();
     const allocator = self.allocator;
     try locale.restore(allocator, self.options.environ);
     if (opts.locale) |name| try locale.apply(name);
-    self.conv_state = .{ .conv = conversation, .ctx = self };
+    self.conv_state = .{ .conv = Conversation.callback, .ctx = &self.conversation };
     self.pam = try Pam.init(allocator, .{
         .service_name = opts.service_name,
         .user = opts.username,
@@ -67,7 +66,7 @@ fn authorize(interface: *Auth) !Auth.Result {
 
 fn authResult(self: *Self, result: anyerror!void) !Auth.Result {
     result catch |err| {
-        if (self.conv_error) |failure| return switch (failure) {
+        if (self.conversation.failure) |failure| return switch (failure) {
             error.AuthCancelled => .cancelled,
             else => failure,
         };
@@ -91,7 +90,7 @@ fn authorizeUser(self: *Self) !void {
     self.check(pam.accountMgmt(.{})) catch |err| switch (err) {
         error.NewAuthTokenRequired => {
             // Noninteractive callers cannot satisfy a required password change.
-            if (self.conv == null) return err;
+            if (self.conversation.interface == null) return err;
             try self.check(pam.changeAuthToken(.{
                 .change_expired_authtok = true,
             }));
@@ -102,7 +101,7 @@ fn authorizeUser(self: *Self) !void {
 }
 
 fn check(self: *Self, result: pam_mod.PamError!void) !void {
-    if (self.conv_error) |err| return err;
+    if (self.conversation.failure) |err| return err;
     return result;
 }
 
@@ -140,35 +139,40 @@ fn end(interface: *Auth) void {
     self.* = .init(self.allocator, self.options);
 }
 
-fn conversation(_: std.mem.Allocator, msgs: pam_mod.Messages, self: *Self) !void {
-    if (self.conv_error) |err| return switch (err) {
-        error.AuthCancelled => error.Abort,
-        else => err,
-    };
-    self.respond(msgs) catch |err| {
-        self.conv_error = err;
-        return err;
-    };
-}
+const Conversation = struct {
+    interface: ?Auth.Conversation = null,
+    failure: ?anyerror = null,
 
-fn respond(self: *Self, msgs: pam_mod.Messages) !void {
-    var iter = msgs.iter();
-    while (try iter.next()) |msg| switch (msg) {
-        .prompt_echo_off, .prompt_echo_on => |prompt| {
-            const conv = self.conv orelse return error.PromptNotExpected;
-            var buf: [4096]u8 = undefined;
-            defer std.crypto.secureZero(u8, &buf);
-            const response = try conv.prompt(conv.ctx, .{
-                .echo = msg == .prompt_echo_on,
-                .message = prompt.message,
-            }, &buf);
-            try prompt.respond(response);
-        },
-        .text_info, .error_msg => |message| {
-            if (self.conv) |conv| try conv.message(conv.ctx, .{
-                .is_error = msg == .error_msg,
-                .message = message,
-            });
-        },
-    };
-}
+    fn callback(_: std.mem.Allocator, msgs: pam_mod.Messages, self: *Conversation) !void {
+        if (self.failure) |err| return switch (err) {
+            error.AuthCancelled => error.Abort,
+            else => err,
+        };
+        self.respond(msgs) catch |err| {
+            self.failure = err;
+            return err;
+        };
+    }
+
+    fn respond(self: *Conversation, msgs: pam_mod.Messages) !void {
+        var iter = msgs.iter();
+        while (try iter.next()) |msg| switch (msg) {
+            .prompt_echo_off, .prompt_echo_on => |prompt| {
+                const conv = self.interface orelse return error.PromptNotExpected;
+                var buf: [4096]u8 = undefined;
+                defer std.crypto.secureZero(u8, &buf);
+                const response = try conv.prompt(conv.ctx, .{
+                    .echo = msg == .prompt_echo_on,
+                    .message = prompt.message,
+                }, &buf);
+                try prompt.respond(response);
+            },
+            .text_info, .error_msg => |message| {
+                if (self.interface) |conv| try conv.message(conv.ctx, .{
+                    .is_error = msg == .error_msg,
+                    .message = message,
+                });
+            },
+        };
+    }
+};
