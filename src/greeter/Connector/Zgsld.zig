@@ -2,7 +2,7 @@ const std = @import("std");
 const ipc = @import("ipc");
 const Connector = @import("../Connector.zig");
 const ProcessContext = @import("common").ProcessContext;
-const fd_utils = @import("common").fd;
+const common = @import("common");
 
 const Zgsld = @This();
 
@@ -35,7 +35,7 @@ pub fn connect(self: *Zgsld) !*ipc.Connection {
             .flags = .{ .nonblocking = false },
         };
         errdefer file.close(self.process.io);
-        try fd_utils.setCloseOnExec(fd);
+        try common.setCloseOnExec(fd);
 
         self.client.initSocket(self.process.io, file, &self.read_buf, &self.write_buf, .{});
         self.initialized = true;

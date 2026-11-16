@@ -262,3 +262,15 @@ fn attachControllingTty(fd: std.posix.fd_t) !void {
         return error.FailedToSetControllingTty;
     }
 }
+
+test "Parse valid VT strings" {
+    const num_vt = try Vt.parse("7");
+    try std.testing.expect(num_vt == .number);
+    try std.testing.expectEqual(7, num_vt.number);
+
+    const current = try Vt.parse("current");
+    try std.testing.expect(current == .current);
+
+    const unmanaged = try Vt.parse("unmanaged");
+    try std.testing.expect(unmanaged == .unmanaged);
+}

@@ -5,7 +5,7 @@
 
 const build_options = @import("build_options");
 const ipc = @import("ipc");
-pub const Vt = @import("vt").Vt;
+pub const Vt = @import("vt.zig").Vt;
 
 pub const X11Config = struct {
     /// X server command, optionally with args.

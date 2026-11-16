@@ -7,7 +7,7 @@ const XServer = if (build_options.x11_support) @import("session/XServer.zig");
 const utils = @import("user.zig");
 const Auth = @import("auth");
 const UserInfo = utils.UserInfo;
-const Vt = @import("vt").Vt;
+const Vt = @import("common").Config.Vt;
 const Connection = @import("../Connection.zig");
 
 const Session = @import("session.zig").Session;

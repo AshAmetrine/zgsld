@@ -2,7 +2,7 @@ const std = @import("std");
 const Connection = @import("worker/Connection.zig");
 const Shutdown = @This();
 const Endpoint = @import("Endpoint.zig");
-const fd_utils = @import("common").fd;
+const common = @import("common");
 const log = std.log.scoped(.zgsld);
 const handled_signals = [_]std.posix.SIG{ .TERM, .INT, .HUP, .QUIT, .ALRM };
 const term_seconds: c_uint = 5;
@@ -239,7 +239,7 @@ pub fn addWorker(
             const fd = std.c.fcntl(file.handle, command, @as(c_int, 0));
             if (fd < 0) return std.posix.unexpectedErrno(std.c.errno(fd));
             errdefer _ = std.c.close(fd);
-            if (!@hasDecl(std.posix.F, "DUPFD_CLOEXEC")) try fd_utils.setCloseOnExec(fd);
+            if (!@hasDecl(std.posix.F, "DUPFD_CLOEXEC")) try common.setCloseOnExec(fd);
             break :blk fd;
         } else null;
         worker.* = .{

@@ -57,18 +57,9 @@ pub fn build(b: *std.Build) !void {
     const build_options_mod = build_options.createModule();
 
     const translate_c = b.addTranslateC(.{
-        .root_source_file = b.path("src/c.h"),
+        .root_source_file = b.path("src/common/c.h"),
         .target = target,
         .optimize = optimize,
-    });
-
-    const vt_mod = b.createModule(.{
-        .root_source_file = b.path("src/daemon/vt.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "c", .module = translate_c.createModule() },
-        },
     });
 
     const zbor = b.dependency("zbor", .{
@@ -107,7 +98,7 @@ pub fn build(b: *std.Build) !void {
         .imports = &.{
             .{ .name = "build_options", .module = build_options_mod },
             .{ .name = "ipc", .module = ipc_mod },
-            .{ .name = "vt", .module = vt_mod },
+            .{ .name = "c", .module = translate_c.createModule() },
             .{ .name = "auth", .module = auth },
         },
     });
@@ -120,7 +111,6 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "ipc", .module = ipc_mod },
             .{ .name = "auth", .module = auth },
             .{ .name = "login", .module = login },
-            .{ .name = "vt", .module = vt_mod },
             .{ .name = "common", .module = common },
             .{ .name = "zbor", .module = zbor },
         },
@@ -177,15 +167,9 @@ pub fn build(b: *std.Build) !void {
 
     const test_step = b.step("test", "Run all tests.");
     const greeter_tests = b.addTest(.{ .name = "greeter", .root_module = greeter });
-    const daemon_tests = b.addTest(.{ .name = "daemon", .root_module = daemon });
-    const ipc_tests = b.addTest(.{ .name = "ipc", .root_module = ipc_mod });
-    const auth_tests = b.addTest(.{ .name = "auth", .root_module = auth });
+    const common_tests = b.addTest(.{ .name = "common", .root_module = common });
     test_step.dependOn(&b.addRunArtifact(greeter_tests).step);
-    test_step.dependOn(&b.addRunArtifact(daemon_tests).step);
-    test_step.dependOn(&b.addRunArtifact(ipc_tests).step);
-    test_step.dependOn(&b.addRunArtifact(auth_tests).step);
-    const login_tests = b.addTest(.{ .name = "login", .root_module = login });
-    test_step.dependOn(&b.addRunArtifact(login_tests).step);
+    test_step.dependOn(&b.addRunArtifact(common_tests).step);
 
     const docs_obj = b.addObject(.{
         .name = "zgsld",

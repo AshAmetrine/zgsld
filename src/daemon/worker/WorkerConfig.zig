@@ -1,7 +1,7 @@
 const std = @import("std");
 const cbor = @import("zbor");
-const Config = @import("common").Config;
-const fd_utils = @import("common").fd;
+const common = @import("common");
+const Config = common.Config;
 const ipc = @import("ipc");
 const build_options = @import("build_options");
 const Endpoint = @import("../Endpoint.zig");
@@ -210,9 +210,9 @@ pub fn receive(
     });
     try result.value.validate(fd);
     switch (result.value.session) {
-        .user => |file| try fd_utils.setCloseOnExec(file.handle),
+        .user => |file| try common.setCloseOnExec(file.handle),
         .greeter => |settings| for (settings.launch.inherit_files) |file| {
-            try fd_utils.setCloseOnExec(file.handle);
+            try common.setCloseOnExec(file.handle);
         },
         .autologin => {},
     }

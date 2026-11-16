@@ -2,7 +2,7 @@ const std = @import("std");
 pub const DisplayPipe = @import("XServer/DisplayPipe.zig");
 const utils = @import("../user.zig");
 const UserInfo = utils.UserInfo;
-const Vt = @import("vt").Vt;
+const Vt = @import("common").Config.Vt;
 const tty = @import("../tty.zig");
 
 const xauth = @import("xauth.zig");

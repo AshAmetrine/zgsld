@@ -1,6 +1,6 @@
 const std = @import("std");
 const SocketPair = @import("common").SocketPair;
-const fd_utils = @import("common").fd;
+const common = @import("common");
 const Connection = @This();
 
 io: std.Io,
@@ -12,7 +12,7 @@ pub const Packet = struct { message: Message, role: Role, pid: std.posix.pid_t =
 const packet_size = 2 + @sizeOf(std.posix.pid_t);
 
 pub fn init(io: std.Io, file: std.Io.File) !Connection {
-    try fd_utils.setCloseOnExec(file.handle);
+    try common.setCloseOnExec(file.handle);
     return .{ .io = io, .file = file };
 }
 
