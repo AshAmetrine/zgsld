@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) !void {
         bool,
         "embed_daemon",
         "Embed the daemon in the greeter executable",
-    ) orelse !is_top_level;
+    ) orelse false;
     const native_auth = b.option(
         bool,
         "native_auth",
