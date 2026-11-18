@@ -15,8 +15,6 @@ client: Endpoint = undefined,
 server: Endpoint = undefined,
 thread: ?std.Thread = null,
 
-pub const password_auth_steps = Mock.password_auth_steps;
-pub const change_auth_token_steps = Mock.change_auth_token_steps;
 pub const Step = Mock.Step;
 pub const ExpectedResponse = Mock.ExpectedResponse;
 pub const ChallengeOptions = Mock.ChallengeOptions;

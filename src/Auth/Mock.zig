@@ -87,11 +87,11 @@ fn end(interface: *Auth) void {
     self.* = .init(self.allocator, .{ .scenario = self.scenario });
 }
 
-pub const password_auth_steps = [_]Step{
+const password_auth_steps = [_]Step{
     .challenge("Password: ", .any, .{}),
 };
 
-pub const change_auth_token_steps = [_]Step{
+const change_auth_token_steps = [_]Step{
     .info("Authentication token update required."),
     .challenge("Current password: ", .expect_previous, .{
         .on_failure = &.{
@@ -112,6 +112,9 @@ pub const Scenario = struct {
     authenticate_steps: []const Step = &password_auth_steps,
     post_auth_steps: []const Step = &.{},
     expected_user: ?[]const u8 = null,
+
+    pub const password_auth: Scenario = .{};
+    pub const password_change: Scenario = .{ .post_auth_steps = &change_auth_token_steps };
 };
 
 pub const ExpectedResponse = union(enum) {
