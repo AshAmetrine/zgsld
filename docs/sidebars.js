@@ -18,6 +18,7 @@ module.exports = {
         'library/greeter',
         'library/daemon',
         'library/previews',
+        'library/endpoints',
         'library/ipc',
       ],
     },

@@ -16,14 +16,6 @@ Configure the dependency in `build.zig`:
 const zgsld = b.dependency("zgsld", .{
     .target = target,
     .optimize = optimize,
-
-    // Defaults to true
-    // Set to false to build a greeter launched by an external daemon
-    .embed_daemon = embed_daemon,
-
-    // Only applies when embed_daemon = true.
-    // Defaults to true.
-    .x11 = x11_support,
 });
 ```
 
@@ -33,93 +25,86 @@ Add the greeter module as an import:
 exe.root_module.addImport("zgsld-greeter", zgsld.module("greeter"));
 ```
 
-## `Greeter.init`
+## Getting Started
 
-In your `main()` function, you will want to `init` the `Greeter` struct and then call the `run` function:
+The preview connector allows you to simulate authentication while you build your greeter.
 
 ```zig
+const std = @import("std");
 const zgsld = @import("zgsld-greeter");
-const Greeter = zgsld.Greeter;
 
-const app = Greeter.init(.fromInit(&init), .{
-    .vtable = &.{
-        .run = run,
-        .configure = configure,
-    },
-});
+pub fn main(init: std.process.Init) !void {
+    var connector = zgsld.Connector.Preview.init(.fromInit(&init), .{});
+    defer connector.deinit();
+
+    // Use this connection in your greeter to exchange events with a daemon.
+    const connection = try connector.connect();
+
+    // Run your greeter here.
+    _ = connection;
+}
 ```
 
-### `.run`
+## Connecting to ZGSLD
 
-Function Signature: `fn run(ctx: Greeter.RunContext) !void`
-
-The `run` callback is the main entry point for your greeter. It is called when using either an embedded or external daemon.
-
-You most likely want to parse any args your greeter needs here, then run your greeter code.
-
-### `.configure`
-
-Function Signature: `fn configure(ctx: Greeter.ConfigureContext) !void`
-
-The optional `configure` callback runs before the embedded ZGSLD daemon starts and can be used to change its configuration. It isn't called when using an external daemon.
-
-## `Greeter.run`
-
-### External Daemon
-
-When the greeter is launched by `zgsld`, `app.run(.{})` uses the IPC connection passed through by `zgsld` in the `ZGSLD_SOCK` environment variable and then calls your `.run` callback.
-
-### Embedded Daemon
-
-When built with `embed_daemon = true` and launched directly, `app.run(.{})` starts the embedded ZGSLD daemon.
-
-This launches the manager and the worker processes needed to:
-
-- run the greeter
-- handle PAM authentication
-- start the user session
-
-The manager process forwards IPC events between the greeter and the session worker.
-
-## Custom IPC transports and codecs
-
-To use a custom transport and codec, create an IPC connection and pass it to `Greeter.run` through `.ipc_conn`:
+When ZGSLD launches your greeter, use `Connector.Zgsld` to open the connection to the daemon.
 
 ```zig
-var connection = zgsld.ipc.Connection.init(transport, .{
-    .codec = &codec.interface,
-});
+const std = @import("std");
+const zgsld = @import("zgsld-greeter");
 
-const app = zgsld.Greeter.init(.fromInit(&init), .{
-    .vtable = &.{
-        .run = run,
-    },
-});
+pub fn main(init: std.process.Init) !void {
+    var connector = zgsld.Connector.Zgsld.init(.fromInit(&init));
+    defer connector.deinit();
 
-try app.run(.{ .ipc_conn = &connection });
+    // Use this connection in your greeter to exchange events with a daemon.
+    const connection = try connector.connect();
+
+    // Run your greeter here.
+    _ = connection;
+}
 ```
 
-When your greeter runs under an external daemon, its codec must match the daemon's protocol. The standard `zgsld` executable uses the built-in binary codec.
+See [IPC Protocol](../ipc-protocol.md) for the events your greeter exchanges with ZGSLD.
 
-See [Custom IPC codecs](ipc.md) for details on making a custom codec.
+### Embedding the daemon
 
-[Previews](previews.md) use the codecs you pass to `app.runPreview`, allowing you to test a custom codec alongside your greeter:
+Set `.embed_daemon = true` in the ZGSLD dependency options, then pass your greeter's entry point to `zgsld.dispatch` from `main`.
+In embedded builds, `dispatch` decides whether the process runs as the daemon, a worker or the greeter.
 
 ```zig
-try app.runPreview(.{
-    .codecs = .{
-        .greeter = &client_codec.interface,
-        .daemon = &daemon_codec.interface,
-    },
-    .preview = .{
-        .authenticate_steps = &zgsld.preview.password_auth_steps,
-        .post_auth_steps = &zgsld.preview.change_auth_token_steps,
-    },
+const zgsld = b.dependency("zgsld", .{
+    .target = target,
+    .optimize = optimize,
+    .embed_daemon = true,
+
+    // Set to false to disable X11 session support.
+    .x11 = true,
 });
 ```
 
-## Logging
+```zig
+const std = @import("std");
+const zgsld = @import("zgsld-greeter");
 
-Greeter stderr is inherited from ZGSLD, so you can use `std.log` or write to stderr directly.
+pub fn main(init: std.process.Init) !void {
+    try zgsld.dispatch(init, .{ .greeter = greeterMain });
+}
 
-Terminal greeters should write their UI to stdout.
+fn greeterMain(init: std.process.Init) !void {
+    var connector = zgsld.Connector.Zgsld.init(.fromInit(&init));
+    defer connector.deinit();
+
+    // Use this connection in your greeter to exchange events with a daemon.
+    const connection = try connector.connect();
+
+    // Run your greeter here.
+    _ = connection;
+}
+```
+
+## Connecting to other daemons
+
+To connect to a different daemon, use an `ipc.Connection` that implements the daemon's protocol.
+
+See [Libraries and Daemons](../ecosystem.md#libraries-and-daemons) for libraries that provide connections to other daemons.

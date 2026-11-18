@@ -27,10 +27,12 @@ exe.root_module.addImport("zgsld-ipc", zgsld.module("ipc"));
 
 ## Example
 
-In the following example, `readEvent` and `writeEvent` delegate to the built-in binary codec. For a custom codec, replace them with your own decoding/encoding implementations.
+In the following example, `readEvent` and `writeEvent` delegate to the built-in CBOR codec. For a custom codec, replace them with your own decoding/encoding implementations.
 
 `readEvent` receives a reader and writer for the same connection, allowing codecs to send protocol replies while decoding events.
-The codec must flush these replies before reading further input or returning an event.
+If `readEvent` writes a reply, flush the writer before reading more input.
+
+Returned event data remains valid until the next read or close.
 
 ```zig
 const std = @import("std");
@@ -49,7 +51,7 @@ fn readEvent(
     writer: *std.Io.Writer,
     event_buf: []u8,
 ) !ipc.Event {
-    return ipc.Codec.binary.readEvent(reader, writer, event_buf);
+    return ipc.cbor.interface.readEvent(reader, writer, event_buf);
 }
 
 fn writeEvent(
@@ -57,6 +59,6 @@ fn writeEvent(
     writer: *std.Io.Writer,
     event: *const ipc.Event,
 ) !void {
-    try ipc.Codec.binary.writeEvent(writer, event);
+    try ipc.cbor.interface.writeEvent(writer, event);
 }
 ```

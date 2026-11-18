@@ -54,6 +54,9 @@ command = /usr/bin/zgsld-agetty-greeter
 # X server command with optional args
 command = /bin/X
 
+# Time to wait for the X server to become ready.
+startup_timeout_seconds = 10
+
 # VT used for X11 sessions.
 # Leave empty to use the main vt setting.
 # valid values: empty or a VT number
@@ -170,7 +173,7 @@ user = greeter
 
 #### `service_name`
 
-Controls which PAM service is used when opening the greeter session. 
+Controls which PAM service is used when opening the greeter session.
 When unset, it defaults to the same `service_name` as in `[session]`.
 
 - Default: unset
@@ -227,6 +230,20 @@ Example:
 ```ini
 [x11]
 command = /bin/X
+```
+
+#### `startup_timeout_seconds`
+
+Sets how long ZGSLD waits for the X server to become ready.
+
+- Default: `10`
+- Valid values: an integer greater than 0
+
+Example:
+
+```ini
+[x11]
+startup_timeout_seconds = 10
 ```
 
 #### `vt`

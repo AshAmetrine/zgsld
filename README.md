@@ -2,12 +2,12 @@
 
 ZGSLD (Zig Greeter and Session Launcher Daemon) provides a daemon for launching greeters and user sessions, alongside a Zig library.
 
-The library includes modules for building greeters and custom daemons. Greeters can use an external daemon or embed the ZGSLD daemon in the same executable. Custom IPC codecs support integration with greeters and daemons that were not built for ZGSLD.
+The library includes modules for building greeters and custom daemons. Greeters can connect to an external daemon or embed the ZGSLD daemon in the same executable.
 
 ## Features
 
 - Greeters with an optional embedded ZGSLD daemon.
-- Custom IPC codecs for compatibility with other greeters and daemons.
+- Custom greeter connections, daemon endpoints, and IPC codecs.
 - Greeter previews with mock authentication.
 - Autologin with an optional interruptible delay.
 - X11 session support.
@@ -125,7 +125,7 @@ Choose the module for your project.
 
 #### Greeter
 
-For building greeter applications.
+See [Building a greeter](docs/content/library/greeter.md) for setup and examples.
 
 ```zig
 exe.root_module.addImport("zgsld-greeter", zgsld.module("greeter"));
@@ -133,7 +133,7 @@ exe.root_module.addImport("zgsld-greeter", zgsld.module("greeter"));
 
 #### Daemon
 
-For building custom daemons.
+See [Building a daemon](docs/content/library/daemon.md) for setup and [Writing an endpoint](docs/content/library/endpoints.md) for custom endpoints.
 
 ```zig
 exe.root_module.addImport("zgsld", zgsld.module("daemon"));
@@ -141,7 +141,7 @@ exe.root_module.addImport("zgsld", zgsld.module("daemon"));
 
 #### IPC
 
-For implementing custom codecs.
+Use this module to implement a custom IPC connection or [codec](docs/content/library/ipc.md).
 
 ```zig
 exe.root_module.addImport("zgsld-ipc", zgsld.module("ipc"));
@@ -151,9 +151,10 @@ exe.root_module.addImport("zgsld-ipc", zgsld.module("ipc"));
 
 | Option         | Default | Modules         | Description                                       |
 |----------------|---------|-----------------|---------------------------------------------------|
-| `embed_daemon` | `true`  | Greeter         | Embed the ZGSLD daemon in the greeter executable. |
+| `embed_daemon` | `false` | Greeter         | Embed the ZGSLD daemon in the greeter executable. |
+| `native_auth`  | `true`  | Daemon, Greeter | Enable the default authentication backend         |
 | `x11`          | `true`  | Daemon, Greeter | Enable X11 session support.                       |
 
-For greeters, `x11` only applies when `embed_daemon = true`.
+For greeters, `x11` and `native_auth` only apply when `embed_daemon = true`.
 
-Set `embed_daemon = false` to build a greeter launched by an external daemon.
+Set `embed_daemon = true` and call `zgsld.dispatch` from `main` to embed the daemon.

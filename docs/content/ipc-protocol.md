@@ -7,43 +7,35 @@ authenticate users and request a session to launch.
 
 ### Authentication
 
-The greeter sends `pam_start_auth` to start PAM authentication for the supplied username.
+The greeter sends `start_auth` to start authentication for the supplied username.
 
 #### ZGSLD Response
 
-- `pam_message`
+- `auth_message`
 
-  A PAM message to display.
+  A message from the authentication backend to display to the user.
   `is_error` does not mean authentication has failed.
 
-- `pam_request`
+- `auth_prompt`
 
-  During PAM authentication, the greeter will receive requests from PAM.
-  The greeter should respond to each with a `pam_response` event.
+  During authentication, the greeter will receive prompts from the authentication backend.
+  The greeter should respond to each with an `auth_response` event.
+  Use `echo` to determine whether to display the user's input as they type.
 
-- `pam_auth_result`
+- `auth_result`
 
   When authentication has concluded, the result is passed through this event.
   If `ok` is `true`, then the greeter can proceed with requesting a session.
-  Otherwise, the greeter can start another authentication attempt with `pam_start_auth`.
+  Otherwise, the greeter can start another authentication attempt with `start_auth`.
 
 - `err`
 
-  ZGSLD can respond with an `err` event with the `internal_error` code if an internal error occurs during PAM authentication.
-  The greeter can then start another authentication attempt with `pam_start_auth`.
+  If an internal error occurs during authentication, ZGSLD can send an `err` event with code `internal_error`.
+  The greeter can then start another authentication attempt with `start_auth`.
 
 ### Session Environment
 
 After successful authentication, the greeter can optionally set environment variables through `set_session_env` before sending `start_session`.
-
-Supported variables are:
-
-- `PATH`
-- `XDG_SESSION_DESKTOP`
-- `XDG_CURRENT_DESKTOP`
-- `XDG_SESSION_TYPE`
-
-Other variable names are ignored.
 
 ### Session Request
 
@@ -70,7 +62,7 @@ To request a session to start, the greeter must send the `start_session` event w
 
 ### Cancellation
 
-To cancel during PAM authentication or before requesting a session, the greeter can send the `login_cancel` event.
+The greeter can send `login_cancel` to cancel during authentication or before requesting a session.
 
 #### ZGSLD Response
 
@@ -78,6 +70,6 @@ To cancel during PAM authentication or before requesting a session, the greeter 
 
   ZGSLD sends this event once cancellation and cleanup have finished.
   The greeter should ignore other events while waiting for this response,
-  then start a new attempt with `pam_start_auth`.
+  then start a new attempt with `start_auth`.
 
   After `session_accepted`, the greeter should exit instead of cancelling.

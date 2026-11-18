@@ -6,12 +6,12 @@ slug: /
 
 ZGSLD (Zig Greeter and Session Launcher Daemon) provides a daemon for launching greeters and user sessions, alongside a Zig library.
 
-The library includes modules for building greeters and custom daemons. Greeters can use an external daemon or embed the ZGSLD daemon in the same executable. Custom IPC codecs support integration with greeters and daemons that were not built for ZGSLD.
+The library includes modules for building greeters and custom daemons. Greeters can connect to an external daemon or embed the ZGSLD daemon in the same executable.
 
 ## Features
 
 - Greeters with an optional embedded ZGSLD daemon.
-- Custom IPC codecs for compatibility with other greeters and daemons.
+- Custom greeter connections, daemon endpoints, and IPC codecs.
 - Greeter previews with mock authentication.
 - Autologin with an optional interruptible delay.
 - X11 session support.
@@ -26,13 +26,14 @@ The library includes modules for building greeters and custom daemons. Greeters 
 
 - [Building a greeter](library/greeter.md)
 - [Building a daemon](library/daemon.md)
-- [Custom IPC codecs](library/ipc.md)
 - [Previews](library/previews.md)
+- [Writing an endpoint](library/endpoints.md)
+- [Custom IPC codecs](library/ipc.md)
 - [API reference](pathname:///zgsld/zig/)
 
 ## IPC protocol
 
-See [IPC protocol](ipc-protocol.md) for details of ZGSLD's IPC protocol.
+See [IPC protocol](ipc-protocol.md) for the events exchanged between ZGSLD and its greeters.
 
 ## Ecosystem
 
