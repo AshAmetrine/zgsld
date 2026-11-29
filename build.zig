@@ -147,7 +147,6 @@ pub fn build(b: *std.Build) !void {
                     .optimize = optimize,
                 }).module("pam");
                 daemon.addImport("pam", pam);
-                docs_daemon.addImport("pam", pam);
             },
             else => {},
         }
