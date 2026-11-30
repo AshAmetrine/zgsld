@@ -36,6 +36,9 @@ const GreeterConfig = struct {
 const SessionConfig = struct {
     /// PAM service used for user authentication and session management.
     service_name: [:0]const u8 = build_options.service_name,
+
+    /// Command run as the session user after logout.
+    logout_command: ?[:0]const u8 = null,
 };
 
 const AutologinConfig = struct {

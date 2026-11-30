@@ -79,7 +79,7 @@ pub fn run(process: ProcessContext, opts: RunOptions) !void {
         return error.InvalidX11StartupTimeout;
     }
 
-    var shutdown = try Shutdown.init(process.io);
+    var shutdown = try Shutdown.init(process.gpa, process.io);
     defer shutdown.deinit();
     try shutdown.start();
 
@@ -130,8 +130,8 @@ fn runSessions(
                 .greeter_launch = launch,
             });
             defer shutdown.stop(greeter_worker);
-            shutdown.setEndpoint(endpoint, greeter_worker);
-            defer shutdown.setEndpoint(null, null);
+            shutdown.setEndpoint(.{ .interface = endpoint, .worker = greeter_worker });
+            defer shutdown.setEndpoint(null);
 
             while (true) {
                 if (Shutdown.shutdownRequested()) return;

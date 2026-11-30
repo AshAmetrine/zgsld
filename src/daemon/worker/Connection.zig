@@ -6,10 +6,23 @@ const Connection = @This();
 io: std.Io,
 file: std.Io.File,
 
-pub const Role = enum(u8) { session, x11 };
-pub const Message = enum(u8) { register, exited, stop, accepted, stopping };
-pub const Packet = struct { message: Message, role: Role, pid: std.posix.pid_t = 0 };
-const packet_size = 2 + @sizeOf(std.posix.pid_t);
+pub const ShutdownPolicy = enum(u8) {
+    /// Stop independently of worker responsiveness.
+    terminate,
+    /// Keep available until the worker explicitly stops this resource.
+    retain,
+    /// Allow this work to finish without a shutdown timeout.
+    wait,
+};
+pub const SignalScope = enum(u8) { process, group };
+pub const Message = enum(u8) { register, exited, stop, accepted, stopping, cleanup };
+pub const Packet = struct {
+    message: Message,
+    pid: std.posix.pid_t = 0,
+    policy: ShutdownPolicy = .terminate,
+    scope: SignalScope = .process,
+};
+const packet_size = 3 + @sizeOf(std.posix.pid_t);
 
 pub fn init(io: std.Io, file: std.Io.File) !Connection {
     try common.setCloseOnExec(file.handle);
@@ -24,8 +37,9 @@ pub fn deinit(self: *Connection) void {
 pub fn send(fd: std.posix.fd_t, packet: Packet) !void {
     var bytes: [packet_size]u8 = undefined;
     bytes[0] = @backingInt(packet.message);
-    bytes[1] = @backingInt(packet.role);
-    std.mem.writeInt(std.posix.pid_t, bytes[2..], packet.pid, .little);
+    bytes[1] = @backingInt(packet.policy);
+    bytes[2] = @backingInt(packet.scope);
+    std.mem.writeInt(std.posix.pid_t, bytes[3..], packet.pid, .little);
     var remaining: []const u8 = &bytes;
     errdefer if (remaining.len != bytes.len) {
         // A later record must never complete this partial record.
@@ -73,18 +87,21 @@ pub const Reader = struct {
         if (self.len != self.bytes.len) return error.InvalidControlMessage;
         const message = std.enums.fromInt(Message, self.bytes[0]) orelse
             return error.InvalidControlMessage;
-        const role = std.enums.fromInt(Role, self.bytes[1]) orelse
+        const policy = std.enums.fromInt(ShutdownPolicy, self.bytes[1]) orelse
             return error.InvalidControlMessage;
-        const pid = std.mem.readInt(std.posix.pid_t, self.bytes[2..], .little);
-        const valid_pid = if (message == .register) pid > 0 else pid == 0;
+        const scope = std.enums.fromInt(SignalScope, self.bytes[2]) orelse
+            return error.InvalidControlMessage;
+        const pid = std.mem.readInt(std.posix.pid_t, self.bytes[3..], .little);
+        const valid_pid = if (message == .cleanup) pid == 0 else pid > 0;
         if (!valid_pid) return error.InvalidControlMessage;
-        return .{ .message = message, .role = role, .pid = pid };
+        return .{ .message = message, .pid = pid, .policy = policy, .scope = scope };
     }
 };
 
 // Hold the child before exec until the manager knows its PID. If the worker
 // exits before registration, closing the gate makes the child exit as well.
-pub fn fork(self: *Connection, role: Role) !std.posix.pid_t {
+// Returns null in the child and the registered handle in the parent.
+pub fn fork(self: *Connection, policy: ShutdownPolicy, scope: SignalScope) !?std.process.Child {
     const gate = try SocketPair.init();
     const pid = std.c.fork();
     if (pid < 0) {
@@ -104,19 +121,31 @@ pub fn fork(self: *Connection, role: Role) !std.posix.pid_t {
             break;
         }
         _ = std.c.close(gate.child.handle);
-        return 0;
+        return null;
     }
+    gate.child.close(self.io);
     defer gate.parent.close(self.io);
-    defer gate.child.close(self.io);
+    var child: std.process.Child = .{
+        .id = pid,
+        .thread_handle = {},
+        .stdin = null,
+        .stdout = null,
+        .stderr = null,
+        .request_resource_usage_statistics = false,
+    };
     errdefer {
         _ = std.c.kill(pid, .KILL);
-        var child = childFromPid(pid);
-        self.wait(&child, role) catch {};
+        _ = self.wait(&child, scope) catch {};
     }
-    try send(self.file.handle, .{ .message = .register, .role = role, .pid = pid });
+    try send(self.file.handle, .{
+        .message = .register,
+        .pid = pid,
+        .policy = policy,
+        .scope = scope,
+    });
     var reader: Reader = .{};
     const reply = try reader.receive(self.file.handle, false) orelse return error.Shutdown;
-    if (reply.role != role) return error.InvalidControlMessage;
+    if (reply.pid != pid) return error.InvalidControlMessage;
     switch (reply.message) {
         .accepted => {},
         .stopping => return error.Shutdown,
@@ -128,59 +157,75 @@ pub fn fork(self: *Connection, role: Role) !std.posix.pid_t {
         if (rc != 1) return error.ChildSetupFailed;
         break;
     }
-    return pid;
+    return child;
 }
 
-pub fn wait(self: *Connection, child: *std.process.Child, role: Role) !void {
-    const pid = child.id orelse return;
+pub fn poll(self: *Connection, child: *std.process.Child) !?std.process.Child.Term {
+    const pid = child.id orelse return .{ .exited = 0 };
+    var status: c_int = undefined;
+    const rc = while (true) {
+        const result = std.c.waitpid(pid, &status, std.posix.W.NOHANG);
+        switch (std.c.errno(result)) {
+            .SUCCESS => break result,
+            .INTR => continue,
+            else => |err| return std.posix.unexpectedErrno(err),
+        }
+    };
+    if (rc == 0) return null;
+    std.debug.assert(rc == pid);
+
+    const term = std.Io.Threaded.statusToTerm(@bitCast(status));
+    // waitpid can report a stop for a traced child even without WUNTRACED.
+    if (term == .stopped) return null;
+    child.id = null;
+    try send(self.file.handle, .{ .message = .exited, .pid = pid });
+    return term;
+}
+
+// Do not consume registration replies while waiting for child state changes.
+pub fn waitForChange(self: *Connection) !void {
     var fds = [_]std.c.pollfd{
         .{ .fd = self.file.handle, .events = 0, .revents = 0 },
     };
-    while (true) {
-        const rc = std.c.waitpid(pid, null, std.posix.W.NOHANG);
-        if (rc == pid) {
-            child.id = null;
-            try self.exited(role);
-            return;
-        }
-        if (rc < 0) {
-            if (std.c.errno(rc) == .INTR) continue;
-            return std.posix.unexpectedErrno(std.c.errno(rc));
-        }
-
-        // A dead manager cannot stop children for us. Do not consume protocol replies.
-        const ready = std.c.poll(&fds, fds.len, 100);
-        if (ready < 0) {
-            if (std.c.errno(ready) == .INTR) continue;
-            return std.posix.unexpectedErrno(std.c.errno(ready));
-        }
-        if (fds[0].revents & (std.c.POLL.HUP | std.c.POLL.ERR | std.c.POLL.NVAL) != 0) {
-            _ = std.c.kill(pid, .KILL);
-            _ = try child.wait(self.io);
-            return error.Shutdown;
-        }
+    const ready = std.c.poll(&fds, fds.len, 100);
+    if (ready < 0) {
+        if (std.c.errno(ready) == .INTR) return;
+        return std.posix.unexpectedErrno(std.c.errno(ready));
+    }
+    if (fds[0].revents & (std.c.POLL.HUP | std.c.POLL.ERR | std.c.POLL.NVAL) != 0) {
+        return error.Shutdown;
     }
 }
 
-pub fn exited(self: *Connection, role: Role) !void {
-    try send(self.file.handle, .{ .message = .exited, .role = role });
+pub fn wait(
+    self: *Connection,
+    child: *std.process.Child,
+    scope: SignalScope,
+) !std.process.Child.Term {
+    while (true) {
+        if (try self.poll(child)) |term| return term;
+        self.waitForChange() catch |err| {
+            // A dead manager cannot stop children for us.
+            if (child.id) |pid| signal(pid, scope, .KILL);
+            _ = try child.wait(self.io);
+            return err;
+        };
+    }
 }
 
-pub fn stop(self: *Connection, child: *std.process.Child, role: Role) void {
-    if (child.id == null) return;
-    send(self.file.handle, .{ .message = .stop, .role = role }) catch {
-        _ = std.c.kill(child.id.?, .KILL);
-    };
-    self.wait(child, role) catch {};
+pub fn beginCleanup(self: *Connection) !void {
+    try send(self.file.handle, .{ .message = .cleanup });
 }
 
-pub fn childFromPid(pid: std.posix.pid_t) std.process.Child {
-    return .{
-        .id = pid,
-        .thread_handle = {},
-        .stdin = null,
-        .stdout = null,
-        .stderr = null,
-        .request_resource_usage_statistics = false,
+pub fn stop(self: *Connection, child: *std.process.Child, scope: SignalScope) void {
+    const pid = child.id orelse return;
+    send(self.file.handle, .{ .message = .stop, .pid = pid }) catch {
+        signal(pid, scope, .KILL);
     };
+    _ = self.wait(child, scope) catch {};
+}
+
+pub fn signal(pid: std.posix.pid_t, scope: SignalScope, sig: std.posix.SIG) void {
+    if (scope == .group) std.posix.kill(-pid, sig) catch {};
+    std.posix.kill(pid, sig) catch {};
 }

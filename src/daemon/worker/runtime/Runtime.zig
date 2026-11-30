@@ -7,11 +7,14 @@ const XServer = if (build_options.x11_support) @import("session/XServer.zig");
 const utils = @import("user.zig");
 const Auth = @import("auth");
 const UserInfo = utils.UserInfo;
-const Vt = @import("common").Config.Vt;
+const Config = @import("common").Config;
+const Vt = Config.Vt;
 const Connection = @import("../Connection.zig");
+const Endpoint = @import("../../Endpoint.zig");
 
-const Session = @import("session.zig").Session;
-const X11Options = @import("session.zig").X11Options;
+const X11Options = if (build_options.x11_support) Config.X11Config else void;
+const SessionClass = enum { user, greeter };
+const log = std.log.scoped(.zgsld_worker);
 const Runtime = @This();
 
 allocator: std.mem.Allocator,
@@ -19,13 +22,9 @@ io: std.Io,
 worker_conn: *Connection,
 env_map: *const std.process.Environ.Map,
 auth: *Auth,
+logout_command: ?[:0]const u8 = null,
 vt: Vt,
 x11: X11Options,
-
-const StderrMode = enum {
-    inherit,
-    tty,
-};
 
 pub fn resolveSessionVt(self: *const Runtime, session_type: ipc.SessionType) Vt {
     if (build_options.x11_support and session_type == .x11) {
@@ -52,11 +51,11 @@ pub fn beginAuth(self: *const Runtime, opts: AuthOptions) !void {
     });
 }
 
-pub fn openAuthSession(
+fn openAuthSession(
     self: *const Runtime,
     vt: Vt,
     env: ?*const std.process.Environ.Map,
-    class: enum { user, greeter },
+    class: SessionClass,
 ) !Auth.SessionInfo {
     var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty_path = try vt.resolveTtyDevicePath(self.io, &tty_buf);
@@ -99,105 +98,134 @@ pub fn openAuthSession(
     return session;
 }
 
-pub const StartOptions = struct {
+pub const SessionOptions = struct {
     info: ipc.SessionInfo,
-    env_map: *std.process.Environ.Map,
-    vt: Vt,
-    tty_file: std.Io.File,
+    class: SessionClass = .user,
+    env_map: ?*const std.process.Environ.Map = null,
+    /// Environment strings are borrowed; file handles are consumed on entry.
+    launch: Endpoint.Launch = .{},
 };
 
-/// Takes ownership of opts.tty_file on success.
-pub fn startSession(self: *const Runtime, opts: StartOptions) !Session {
-    var authenticated = try self.openAuthSession(opts.vt, opts.env_map, .user);
-    defer authenticated.env.deinit();
-    const environment = &authenticated.env;
-    try env_mod.applyTermEnv(environment, self.env_map);
-    const user_info = try env_mod.applyUserEnv(authenticated.username, environment);
-    return self.spawnSession(.{
-        .session_info = opts.info,
-        .envmap = environment,
-        .overrides = opts.env_map,
-        .user_info = user_info,
-        .vt = opts.vt,
-        .tty_file = opts.tty_file,
-    });
-}
-
-const SpawnOpts = struct {
-    session_info: ipc.SessionInfo,
-    envmap: *std.process.Environ.Map,
-    inherit_files: []const std.Io.File = &.{},
-    overrides: ?*std.process.Environ.Map = null,
-    user_info: UserInfo,
-    vt: Vt,
-    tty_file: std.Io.File,
-    stderr: StderrMode = .tty,
-};
-
-// Takes ownership of opts.tty_file on success.
-pub fn spawnSession(self: *const Runtime, opts: SpawnOpts) !Session {
-    if (!build_options.x11_support and opts.session_info.session_type == .x11) {
+pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
+    var inherited_files = opts.launch.inherit_files;
+    defer std.Io.File.closeMany(self.io, inherited_files);
+    if (!build_options.x11_support and opts.info.session_type == .x11) {
         return error.X11UnsupportedBuild;
     }
+    const vt = self.resolveSessionVt(opts.info.session_type);
+    const tty_file = try vt.openSessionTty(self.io);
+    defer if (tty_file.handle > 2) tty_file.close(self.io);
+
+    var authenticated = try self.openAuthSession(vt, opts.env_map, opts.class);
+    defer authenticated.env.deinit();
+    const envmap = &authenticated.env;
+    try env_mod.applyTermEnv(envmap, self.env_map);
+    const user_info = try env_mod.applyUserEnv(authenticated.username, envmap);
+    for (opts.launch.environment) |variable| {
+        try envmap.put(variable.name, variable.value);
+    }
     // Worker dispatch metadata must not reach greeters, sessions, or the X server.
-    _ = opts.envmap.swapRemove("ZGSLD_WORKER_FD");
-    if (opts.overrides) |overrides| _ = overrides.swapRemove("ZGSLD_WORKER_FD");
+    _ = envmap.swapRemove("ZGSLD_WORKER_FD");
+
+    var arena = std.heap.ArenaAllocator.init(self.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const groups = try utils.getGroups(allocator, user_info);
     var xserver: if (build_options.x11_support) ?XServer else void =
         if (build_options.x11_support) null else {};
-    errdefer if (build_options.x11_support) {
+    defer if (build_options.x11_support) {
         if (xserver) |*server| server.deinit(self.io);
     };
-    if (build_options.x11_support and opts.session_info.session_type == .x11) {
+    if (build_options.x11_support and opts.info.session_type == .x11) {
         xserver = try XServer.spawn(self.allocator, .{
             .io = self.io,
             .worker_conn = self.worker_conn,
             .command = self.x11.command,
             .startup_timeout_seconds = self.x11.startup_timeout_seconds,
-            .envmap = opts.envmap,
-            .vt = opts.vt,
-            .user = opts.user_info,
+            .envmap = envmap,
+            .vt = vt,
+            .user = user_info,
+            .groups = groups,
         });
     }
 
-    var arena = std.heap.ArenaAllocator.init(self.allocator);
-    defer arena.deinit();
-
+    // Use the configured home for chdir even if the session overrides HOME.
+    const home = try allocator.dupeSentinel(u8, envmap.get("HOME") orelse "/", 0);
     // Overrides only affect the session environment.
-    const environment = opts.overrides orelse opts.envmap;
-    if (opts.overrides) |overrides| {
-        var it = opts.envmap.iterator();
-        while (it.next()) |entry| {
-            if (!overrides.contains(entry.key_ptr.*)) {
-                try overrides.put(entry.key_ptr.*, entry.value_ptr.*);
+    if (opts.env_map) |overrides| {
+        try envmap.putAll(overrides);
+        _ = envmap.swapRemove("ZGSLD_WORKER_FD");
+    }
+    const session_environ = try envmap.createPosixBlock(allocator, .{});
+    // The session VT is already active. Reactivation would reset Xorg's VT mode.
+    var child = try self.runSessionCommand(.{
+        .cmd = opts.info.command,
+        .environ = session_environ.slice,
+        .user_info = user_info,
+        .groups = groups,
+        .home_dir = home,
+        .tty_file = tty_file,
+        .stderr = if (opts.class == .greeter) .inherit else .tty,
+        .inherit_files = inherited_files,
+    });
+    defer self.worker_conn.stop(&child, .process);
+    // The worker must not keep the greeter's IPC endpoints open while waiting.
+    std.Io.File.closeMany(self.io, inherited_files);
+    inherited_files = &.{};
+
+    log.debug("Waiting for session to end...", .{});
+    while (try self.worker_conn.poll(&child) == null) {
+        if (build_options.x11_support and xserver != null) {
+            const server = &xserver.?;
+            if (try self.worker_conn.poll(&server.child) != null) {
+                self.worker_conn.stop(&child, .process);
+                break;
             }
         }
+        try self.worker_conn.waitForChange();
     }
-    const session_environ = try environment.createPosixBlock(arena.allocator(), .{});
-
-    const session_child = try self.runSessionCommand(.{
-        .cmd = opts.session_info.command,
-        .environ = session_environ.slice,
-        .user_info = opts.user_info,
-        .home_dir = opts.envmap.get("HOME"),
-        .vt = opts.vt,
-        .stderr = opts.stderr,
-        .inherit_files = opts.inherit_files,
-    });
-    return .{
-        .child = session_child,
-        .tty_file = opts.tty_file,
-        .worker_conn = self.worker_conn,
-        .x11 = xserver,
+    const command = self.logout_command orelse return;
+    if (command.len == 0) return;
+    self.runLogoutCommand(command, session_environ.slice, user_info, groups, home) catch |err| {
+        log.err("Logout command failed: {s}", .{@errorName(err)});
     };
+}
+
+fn runLogoutCommand(
+    self: *const Runtime,
+    command: [:0]const u8,
+    environment: [:null]const ?[*:0]const u8,
+    user_info: UserInfo,
+    groups: []const std.posix.gid_t,
+    home: [:0]const u8,
+) !void {
+    var child = fork: {
+        const input = try std.Io.Dir.openFileAbsolute(self.io, "/dev/null", .{});
+        defer input.close(self.io);
+        break :fork try self.worker_conn.fork(.wait, .group) orelse {
+            // Keep descendants together for emergency cleanup if the manager dies.
+            if (std.c.setsid() < 0) std.c._exit(1);
+            if (std.c.dup2(input.handle, std.posix.STDIN_FILENO) < 0) std.c._exit(1);
+            if (input.handle > 2) _ = std.c.close(input.handle);
+            utils.dropPrivileges(user_info, groups) catch std.c._exit(1);
+            if (std.c.chdir(home) != 0) std.c._exit(1);
+            const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", command.ptr };
+            _ = std.c.execve("/bin/sh", &argv, environment.ptr);
+            std.c._exit(1);
+        };
+    };
+    const term = try self.worker_conn.wait(&child, .group);
+    if (!term.success()) log.err("Logout command failed: {f}", .{term});
 }
 
 const SessionCommandOpts = struct {
     cmd: ipc.SessionCommand,
     user_info: UserInfo,
-    home_dir: ?[]const u8,
+    groups: []const std.posix.gid_t,
+    home_dir: [:0]const u8,
     environ: [:null]const ?[*:0]const u8,
-    vt: Vt,
-    stderr: StderrMode,
+    tty_file: std.Io.File,
+    stderr: tty.StderrMode,
     inherit_files: []const std.Io.File = &.{},
 };
 
@@ -217,21 +245,9 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
 
     const wrapper = [_:null]?[*:0]const u8{ "/bin/sh", "-c", shell_cmd.ptr };
 
-    // The session VT is already active. Reactivation would reset Xorg's VT mode.
-    const tty_file = try opts.vt.openDevice(self.io, .read_write);
-    defer tty_file.close(self.io);
-    const groups = try utils.getGroups(self.allocator, opts.user_info);
-    defer self.allocator.free(groups);
-    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const dir = try std.mem.printSentinel(&dir_buf, "{s}", .{opts.home_dir orelse "/"}, 0);
-
-    const session_pid = try self.worker_conn.fork(.session);
-    if (session_pid == 0) {
-        (switch (opts.stderr) {
-            .inherit => tty.redirectStdinAndStdoutToTty(tty_file.handle),
-            .tty => tty.redirectStdioToTty(tty_file.handle),
-        }) catch std.c._exit(1);
-        if (tty_file.handle > 2) _ = std.c.close(tty_file.handle);
+    return try self.worker_conn.fork(.terminate, .process) orelse {
+        tty.redirectStdioToTty(opts.tty_file.handle, opts.stderr) catch std.c._exit(1);
+        if (opts.tty_file.handle > 2) _ = std.c.close(opts.tty_file.handle);
         for (opts.inherit_files) |file| {
             const flags = std.c.fcntl(file.handle, std.posix.F.GETFD, @as(c_int, 0));
             if (flags < 0) std.c._exit(1);
@@ -240,11 +256,9 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
                 std.c._exit(1);
             }
         }
-        utils.dropPrivileges(opts.user_info, groups) catch std.c._exit(1);
-        if (std.c.chdir(dir) != 0) std.c._exit(1);
+        utils.dropPrivileges(opts.user_info, opts.groups) catch std.c._exit(1);
+        if (std.c.chdir(opts.home_dir) != 0) std.c._exit(1);
         _ = std.c.execve("/bin/sh", &wrapper, opts.environ.ptr);
         std.c._exit(1);
-    }
-
-    return Connection.childFromPid(session_pid);
+    };
 }

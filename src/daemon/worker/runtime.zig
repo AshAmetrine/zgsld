@@ -77,6 +77,7 @@ fn runWorker(
         .worker_conn = &worker_conn,
         .env_map = environ_map,
         .auth = auth,
+        .logout_command = value.logout_command,
         .vt = value.vt,
         .x11 = if (build_options.x11_support) value.x11.? else {},
     };

@@ -22,6 +22,7 @@ pub const Options = struct {
     envmap: *std.process.Environ.Map,
     vt: Vt,
     user: UserInfo,
+    groups: []const std.posix.gid_t,
 };
 
 pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
@@ -86,28 +87,22 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
 
     const tty_file = try opts.vt.openDevice(opts.io, .read_write);
     defer tty_file.close(opts.io);
-    const groups = try utils.getGroups(allocator, opts.user);
-    defer allocator.free(groups);
 
-    const pid = try opts.worker_conn.fork(.x11);
-    if (pid == 0) {
+    var server = try opts.worker_conn.fork(.retain, .process) orelse {
         ready.prepareChild();
         tty.redirectStdinToTty(tty_file.handle) catch std.c._exit(1);
         if (tty_file.handle > 2) _ = std.c.close(tty_file.handle);
-        utils.dropPrivileges(opts.user, groups) catch std.c._exit(1);
+        utils.dropPrivileges(opts.user, opts.groups) catch std.c._exit(1);
         _ = std.c.execve("/bin/sh", &argv, environ.slice.ptr);
         std.c._exit(1);
-    }
+    };
 
     ready.closeWriter(opts.io);
 
-    var server = Connection.childFromPid(pid);
-    errdefer opts.worker_conn.stop(&server, .x11);
+    errdefer opts.worker_conn.stop(&server, .process);
 
     const ready_result = ready.wait(opts.io, opts.worker_conn, display_num, opts.startup_timeout_seconds);
-    if (hasExited(pid)) {
-        server.id = null;
-        try opts.worker_conn.exited(.x11);
+    if (try opts.worker_conn.poll(&server) != null) {
         return error.XServerExited;
     }
     try ready_result;
@@ -120,7 +115,7 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
 }
 
 pub fn deinit(self: *XServer, io: std.Io) void {
-    self.worker_conn.stop(&self.child, .x11);
+    self.worker_conn.stop(&self.child, .process);
     std.Io.Dir.deleteFileAbsolute(io, self.xauth_path) catch {};
     self.allocator.free(self.xauth_path);
     self.* = undefined;
@@ -138,17 +133,4 @@ fn findFreeDisplay(io: std.Io) !u8 {
     }
 
     return error.NoAvailableDisplay;
-}
-
-fn hasExited(pid: std.posix.pid_t) bool {
-    while (true) {
-        const rc = std.c.waitpid(pid, null, std.posix.W.NOHANG);
-        switch (std.c.errno(rc)) {
-            .SUCCESS => return rc == pid,
-            .INTR => continue,
-            .CHILD => unreachable,
-            .INVAL => unreachable,
-            else => unreachable,
-        }
-    }
 }

@@ -1,17 +1,18 @@
 const std = @import("std");
 
+pub const StderrMode = enum {
+    inherit,
+    tty,
+};
+
 pub fn redirectStdinToTty(tty_fd: std.posix.fd_t) !void {
     try dupTo(tty_fd, std.posix.STDIN_FILENO);
 }
 
-pub fn redirectStdinAndStdoutToTty(tty_fd: std.posix.fd_t) !void {
+pub fn redirectStdioToTty(tty_fd: std.posix.fd_t, stderr: StderrMode) !void {
     try redirectStdinToTty(tty_fd);
     try dupTo(tty_fd, std.posix.STDOUT_FILENO);
-}
-
-pub fn redirectStdioToTty(tty_fd: std.posix.fd_t) !void {
-    try redirectStdinAndStdoutToTty(tty_fd);
-    try dupTo(tty_fd, std.posix.STDERR_FILENO);
+    if (stderr == .tty) try dupTo(tty_fd, std.posix.STDERR_FILENO);
 }
 
 fn dupTo(old_fd: std.posix.fd_t, new_fd: std.posix.fd_t) !void {

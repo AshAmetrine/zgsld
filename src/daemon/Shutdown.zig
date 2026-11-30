@@ -4,7 +4,7 @@ const Shutdown = @This();
 const Endpoint = @import("Endpoint.zig");
 const common = @import("common");
 const log = std.log.scoped(.zgsld);
-const handled_signals = [_]std.posix.SIG{ .TERM, .INT, .HUP, .QUIT, .ALRM };
+const handled_signals = [_]std.posix.SIG{ .TERM, .INT, .HUP, .QUIT };
 const term_seconds: c_uint = 5;
 const cleanup_seconds: c_uint = 10;
 
@@ -12,23 +12,62 @@ var wake_fd = std.atomic.Value(std.posix.fd_t).init(-1);
 var shutdown_requested = std.atomic.Value(bool).init(false);
 var active_handlers = std.atomic.Value(usize).init(0);
 
+allocator: std.mem.Allocator,
 io: std.Io,
 wake_pipe: [2]std.posix.fd_t,
 previous: [handled_signals.len]std.posix.Sigaction,
 mutex: std.Io.Mutex = .init,
 thread: ?std.Thread = null,
 stopped: bool = false,
-endpoint: ?*Endpoint = null,
-endpoint_worker: ?*Worker = null,
+endpoint: ?ActiveEndpoint = null,
 workers: [2]Worker = .{ .{}, .{} },
+
+const ActiveEndpoint = struct {
+    interface: *Endpoint,
+    worker: *Worker,
+};
 
 const Phase = union(enum) {
     running,
-    grace,
-    term: Connection.Role,
-    kill: Connection.Role,
-    cleanup,
+    grace: std.Io.Timestamp,
+    stopping: ?std.Io.Timestamp,
+    cleanup: std.Io.Timestamp,
     killed,
+
+    fn deadline(self: Phase) ?std.Io.Timestamp {
+        return switch (self) {
+            .running, .killed => null,
+            .grace, .cleanup => |time| time,
+            .stopping => |time| time,
+        };
+    }
+};
+
+const Child = struct {
+    const ChildPhase = union(enum) {
+        running,
+        term: std.Io.Timestamp,
+        kill: std.Io.Timestamp,
+
+        fn deadline(self: ChildPhase) ?std.Io.Timestamp {
+            return switch (self) {
+                .running => null,
+                .term, .kill => |time| time,
+            };
+        }
+    };
+
+    pid: std.posix.pid_t,
+    policy: Connection.ShutdownPolicy,
+    scope: Connection.SignalScope,
+    phase: ChildPhase = .running,
+
+    fn stop(self: *Child, control: *Shutdown) void {
+        if (self.phase != .running) return;
+        Connection.signal(self.pid, self.scope, .TERM);
+        const now = std.Io.Clock.awake.now(control.io);
+        self.phase = .{ .term = now.addDuration(.fromSeconds(term_seconds)) };
+    }
 };
 
 pub const Worker = struct {
@@ -38,120 +77,156 @@ pub const Worker = struct {
     reader: Connection.Reader = .{},
     ipc: ?std.posix.fd_t = null,
     connected: bool = false,
-    generation: usize = 0,
-    pids: std.EnumArray(Connection.Role, ?std.posix.pid_t) = .initFill(null),
+    children: std.ArrayList(Child) = .empty,
     phase: Phase = .running,
-    deadline: ?std.Io.Timestamp = null,
     forced: bool = false,
 
-    fn arm(self: *Worker, control: *Shutdown, phase: Phase, seconds: c_uint) void {
-        self.phase = phase;
-        self.deadline = std.Io.Clock.awake.now(control.io).addDuration(.fromSeconds(seconds));
-    }
-
-    fn signal(self: *Worker, role: Connection.Role, sig: std.posix.SIG) void {
-        if (self.pids.get(role)) |pid| std.posix.kill(pid, sig) catch {};
-    }
-
-    fn stopChild(self: *Worker, control: *Shutdown, role: Connection.Role) void {
-        if (self.pids.get(role) != null) {
-            self.signal(role, .TERM);
-            self.arm(control, .{ .term = role }, term_seconds);
-            return;
+    fn updateDeadline(self: *Worker, control: *Shutdown) void {
+        if (self.phase != .stopping) return;
+        // Child termination has its own deadline, and unbounded work must finish
+        // first. Retained resources cannot defer worker cleanup indefinitely.
+        for (self.children.items) |child| {
+            if (child.policy != .retain) {
+                self.phase.stopping = null;
+                return;
+            }
         }
-        switch (role) {
-            .session => self.stopChild(control, .x11),
-            .x11 => self.arm(control, .cleanup, cleanup_seconds),
+        if (self.phase.stopping == null) {
+            const now = std.Io.Clock.awake.now(control.io);
+            self.phase.stopping = now.addDuration(.fromSeconds(cleanup_seconds));
         }
     }
 
     fn beginStop(self: *Worker, control: *Shutdown, grace_seconds: c_uint) void {
         if (self.phase != .running) return;
-        if (grace_seconds != 0 and self.pids.get(.session) != null) {
-            self.arm(control, .grace, grace_seconds);
-            return;
+        if (grace_seconds != 0) {
+            for (self.children.items) |child| {
+                if (child.policy == .terminate) {
+                    const now = std.Io.Clock.awake.now(control.io);
+                    self.phase = .{ .grace = now.addDuration(.fromSeconds(grace_seconds)) };
+                    return;
+                }
+            }
         }
-        self.cancel(control);
-        self.stopChild(control, .session);
+        self.startStopping(control);
     }
 
-    fn cancel(self: *Worker, control: *Shutdown) void {
-        if (control.endpoint_worker == self) {
-            if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+    fn startStopping(self: *Worker, control: *Shutdown) void {
+        self.phase = .{ .stopping = null };
+        if (control.endpoint) |endpoint| {
+            if (endpoint.worker == self) endpoint.interface.interrupt(control.io);
         }
         if (self.ipc) |fd| _ = std.c.shutdown(fd, std.c.SHUT.RDWR);
         if (self.pid) |pid| std.posix.kill(pid, .TERM) catch {};
-    }
-
-    fn exited(self: *Worker, control: *Shutdown, role: Connection.Role) void {
-        self.pids.set(role, null);
-        switch (self.phase) {
-            .running => self.beginStop(control, 0),
-            .grace => if (role == .session) {
-                self.cancel(control);
-                self.stopChild(control, .session);
-            },
-            .term, .kill => |current| if (role == current) self.stopChild(control, current),
-            .cleanup, .killed => {},
+        for (self.children.items) |*child| {
+            if (child.policy == .terminate) child.stop(control);
         }
+        self.updateDeadline(control);
     }
 
     fn killChildren(self: *Worker) void {
-        self.signal(.session, .KILL);
-        self.signal(.x11, .KILL);
-        self.pids = .initFill(null);
+        for (self.children.items) |child| Connection.signal(child.pid, child.scope, .KILL);
+        self.children.clearRetainingCapacity();
     }
 
-    fn expire(self: *Worker, control: *Shutdown) void {
-        self.deadline = null;
-        switch (self.phase) {
-            .grace => {
-                self.cancel(control);
-                self.stopChild(control, .session);
-            },
-            .term => |role| {
-                self.forced = true;
-                self.signal(role, .KILL);
-                self.arm(control, .{ .kill = role }, cleanup_seconds);
-            },
-            .kill, .cleanup => {
-                self.killChildren();
-                if (self.pid) |pid| std.posix.kill(pid, .KILL) catch {};
-                self.forced = true;
-                self.phase = .killed;
-                log.err("Worker did not finish shutdown; sending SIGKILL", .{});
-            },
-            .running, .killed => unreachable,
+    fn forceStop(self: *Worker) void {
+        self.killChildren();
+        if (self.pid) |pid| std.posix.kill(pid, .KILL) catch {};
+        self.forced = true;
+        self.phase = .killed;
+        log.err("Worker did not finish shutdown; sending SIGKILL", .{});
+    }
+
+    fn advance(self: *Worker, control: *Shutdown, now: std.Io.Timestamp) void {
+        if (self.phase.deadline()) |deadline| {
+            if (now.compare(.gte, deadline)) {
+                switch (self.phase) {
+                    .grace => self.startStopping(control),
+                    .stopping, .cleanup => self.forceStop(),
+                    .running, .killed => unreachable,
+                }
+            }
+        }
+        for (self.children.items) |*child| {
+            const deadline = child.phase.deadline() orelse continue;
+            if (now.compare(.lt, deadline)) continue;
+            switch (child.phase) {
+                .term => {
+                    self.forced = true;
+                    Connection.signal(child.pid, child.scope, .KILL);
+                    child.phase = .{ .kill = now.addDuration(.fromSeconds(cleanup_seconds)) };
+                },
+                .kill => {
+                    self.forceStop();
+                    break;
+                },
+                .running => unreachable,
+            }
         }
     }
 
     fn disconnected(self: *Worker, control: *Shutdown) void {
         self.connected = false;
-        if (control.endpoint_worker == self) {
-            if (control.endpoint) |endpoint| endpoint.interrupt(control.io);
+        if (control.endpoint) |endpoint| {
+            if (endpoint.worker == self) endpoint.interface.interrupt(control.io);
         }
         _ = std.c.shutdown(self.socket, std.c.SHUT.RDWR);
         self.killChildren();
-        self.arm(control, .cleanup, cleanup_seconds);
+        if (self.phase != .killed) {
+            const now = std.Io.Clock.awake.now(control.io);
+            self.phase = .{ .cleanup = now.addDuration(.fromSeconds(cleanup_seconds)) };
+        }
+    }
+
+    fn findChild(self: *Worker, pid: std.posix.pid_t) ?usize {
+        for (self.children.items, 0..) |child, i| {
+            if (child.pid == pid) return i;
+        }
+        return null;
     }
 
     fn receive(self: *Worker, control: *Shutdown, packet: Connection.Packet) !void {
         switch (packet.message) {
             .register => {
-                if (self.pids.get(packet.role) != null) return error.DuplicateProcess;
-                self.pids.set(packet.role, packet.pid);
-                const stopping = self.phase != .running;
+                if (self.findChild(packet.pid) != null) return error.DuplicateProcess;
+                const stopping = switch (self.phase) {
+                    .running => false,
+                    .grace, .stopping => packet.policy != .wait,
+                    .cleanup, .killed => true,
+                };
+                const child = try self.children.addOne(control.allocator);
+                child.* = .{
+                    .pid = packet.pid,
+                    .policy = packet.policy,
+                    .scope = packet.scope,
+                };
                 try Connection.send(self.socket, .{
                     .message = if (stopping) .stopping else .accepted,
-                    .role = packet.role,
+                    .pid = packet.pid,
                 });
-                if (stopping) self.signal(packet.role, .KILL);
+                if (stopping) {
+                    Connection.signal(child.pid, child.scope, .KILL);
+                    const now = std.Io.Clock.awake.now(control.io);
+                    child.phase = .{ .kill = now.addDuration(.fromSeconds(cleanup_seconds)) };
+                }
+                self.updateDeadline(control);
             },
             .exited => {
-                if (self.pids.get(packet.role) == null) return error.InvalidControlMessage;
-                self.exited(control, packet.role);
+                const i = self.findChild(packet.pid) orelse return error.InvalidControlMessage;
+                _ = self.children.swapRemove(i);
+                self.updateDeadline(control);
             },
-            .stop => self.beginStop(control, 0),
+            .stop => {
+                const i = self.findChild(packet.pid) orelse return error.InvalidControlMessage;
+                self.children.items[i].stop(control);
+            },
+            .cleanup => {
+                if (self.children.items.len != 0 or self.phase == .killed) {
+                    return error.InvalidControlMessage;
+                }
+                const now = std.Io.Clock.awake.now(control.io);
+                self.phase = .{ .cleanup = now.addDuration(.fromSeconds(cleanup_seconds)) };
+            },
             .accepted, .stopping => return error.InvalidControlMessage,
         }
     }
@@ -175,7 +250,7 @@ pub const Worker = struct {
     }
 };
 
-pub fn init(io: std.Io) !Shutdown {
+pub fn init(allocator: std.mem.Allocator, io: std.Io) !Shutdown {
     const pipe = try std.Io.Threaded.pipe2(.{ .CLOEXEC = true, .NONBLOCK = true });
     std.debug.assert(wake_fd.load(.seq_cst) == -1);
     shutdown_requested.store(false, .seq_cst);
@@ -187,7 +262,7 @@ pub fn init(io: std.Io) !Shutdown {
         .flags = 0,
     };
     for (handled_signals, &previous) |sig, *old| std.posix.sigaction(sig, &action, old);
-    return .{ .io = io, .wake_pipe = pipe, .previous = previous };
+    return .{ .allocator = allocator, .io = io, .wake_pipe = pipe, .previous = previous };
 }
 
 pub fn start(self: *Shutdown) !void {
@@ -204,14 +279,6 @@ pub fn deinit(self: *Shutdown) void {
     self.mutex.unlock(self.io);
     self.wake();
     if (self.thread) |thread| thread.join();
-    _ = std.c.alarm(0);
-    // Discard an alarm already pending before restoring its old disposition.
-    const ignore: std.posix.Sigaction = .{
-        .handler = .{ .handler = std.posix.SIG.IGN },
-        .mask = std.posix.sigemptyset(),
-        .flags = 0,
-    };
-    std.posix.sigaction(.ALRM, &ignore, null);
     for (handled_signals, &self.previous) |sig, *old| std.posix.sigaction(sig, old, null);
     wake_fd.store(-1, .seq_cst);
     // A handler that already loaded the descriptor must finish before it closes.
@@ -248,7 +315,6 @@ pub fn addWorker(
             .socket = socket.handle,
             .ipc = ipc_fd,
             .connected = true,
-            .generation = worker.generation +% 1,
         };
         self.wake();
         return worker;
@@ -257,17 +323,14 @@ pub fn addWorker(
 }
 
 // The mutex also waits for in-flight interruption callbacks before unregistering.
-pub fn setEndpoint(self: *Shutdown, endpoint: ?*Endpoint, greeter: ?*Worker) void {
+pub fn setEndpoint(self: *Shutdown, endpoint: ?ActiveEndpoint) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     self.endpoint = endpoint;
-    self.endpoint_worker = greeter;
-    const greeter_stopped = if (greeter) |worker|
-        worker.phase != .running or !worker.connected
-    else
-        false;
+    const active = endpoint orelse return;
+    const greeter_stopped = active.worker.phase != .running or !active.worker.connected;
     if (shutdownRequested() or greeter_stopped) {
-        if (endpoint) |active| active.interrupt(self.io);
+        active.interface.interrupt(self.io);
     }
 }
 
@@ -290,9 +353,11 @@ pub fn wait(self: *Shutdown, worker: *Worker) !std.process.Child.Term {
     defer self.mutex.unlock(self.io);
     worker.drain(self);
     worker.killChildren();
+    worker.children.deinit(self.allocator);
+    worker.children = .empty;
     worker.pid = null;
     worker.connected = false;
-    worker.deadline = null;
+    worker.phase = .running;
     _ = std.c.close(worker.socket);
     worker.socket = -1;
     if (worker.ipc) |fd| _ = std.c.close(fd);
@@ -326,44 +391,46 @@ fn run(self: *Shutdown) void {
             return;
         }
         if (shutdownRequested()) {
-            if (self.endpoint) |endpoint| endpoint.interrupt(self.io);
+            if (self.endpoint) |endpoint| endpoint.interface.interrupt(self.io);
         }
         const now = std.Io.Clock.awake.now(self.io);
         var next: ?std.Io.Timestamp = null;
-        var fds: [3]std.c.pollfd = undefined;
-        var generations: [2]usize = undefined;
+        var fds: [1 + self.workers.len]std.c.pollfd = undefined;
         fds[0] = .{ .fd = self.wake_pipe[0], .events = std.c.POLL.IN, .revents = 0 };
-        for (&self.workers, 0..) |*worker, i| {
+        for (&self.workers, fds[1..]) |*worker, *fd| {
             if (worker.pid != null) {
                 if (shutdownRequested()) worker.beginStop(self, 0);
-                if (worker.deadline) |deadline| {
-                    if (now.compare(.gte, deadline)) worker.expire(self);
+                worker.advance(self, now);
+                for (worker.children.items) |child| {
+                    if (child.phase.deadline()) |deadline| {
+                        if (next == null or deadline.compare(.lt, next.?)) next = deadline;
+                    }
                 }
-                if (worker.deadline) |deadline| {
+                if (worker.phase.deadline()) |deadline| {
                     if (next == null or deadline.compare(.lt, next.?)) next = deadline;
                 }
             }
-            fds[i + 1] = .{
+            fd.* = .{
                 .fd = if (worker.connected) worker.socket else -1,
                 .events = std.c.POLL.IN,
                 .revents = 0,
             };
-            generations[i] = worker.generation;
         }
-        const seconds: c_uint = if (next) |deadline| blk: {
-            const remaining = std.Io.Clock.awake.now(self.io).durationTo(deadline).toNanoseconds();
-            const rounded_seconds = @divCeil(remaining, std.time.ns_per_s);
-            break :blk @intCast(@max(1, rounded_seconds));
-        } else 0;
-        _ = std.c.alarm(seconds);
         self.mutex.unlock(self.io);
 
-        const rc = std.c.poll(&fds, fds.len, -1);
+        const timeout_ms: c_int = if (next) |deadline| blk: {
+            const remaining = std.Io.Clock.awake.now(self.io).durationTo(deadline).toNanoseconds();
+            const rounded_ms = @divCeil(@max(0, remaining), std.time.ns_per_ms);
+            break :blk @intCast(@min(rounded_ms, std.math.maxInt(c_int)));
+        } else -1;
+
+        const rc = std.c.poll(&fds, fds.len, timeout_ms);
+        if (rc == 0) continue;
         if (rc < 0 and std.c.errno(rc) == .INTR) continue;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         if (rc < 0) {
-            if (self.endpoint) |endpoint| endpoint.interrupt(self.io);
+            if (self.endpoint) |endpoint| endpoint.interface.interrupt(self.io);
             for (&self.workers) |*worker| {
                 const pid = worker.pid orelse continue;
                 worker.killChildren();
@@ -375,23 +442,18 @@ fn run(self: *Shutdown) void {
             var bytes: [64]u8 = undefined;
             while (std.c.read(self.wake_pipe[0], &bytes, bytes.len) > 0) {}
         }
-        for (&self.workers, 0..) |*worker, i| {
-            if (worker.connected and
-                worker.generation == generations[i] and
-                fds[i + 1].revents != 0)
-            {
-                worker.drain(self);
-            }
-        }
+        // Poll only wakes us; nonblocking reads use the current workers even if
+        // a slot was reused while the mutex was unlocked.
+        for (&self.workers) |*worker| worker.drain(self);
     }
 }
 
-fn handleSignal(sig: std.posix.SIG) callconv(.c) void {
+fn handleSignal(_: std.posix.SIG) callconv(.c) void {
     const saved_errno = std.c._errno().*;
     defer std.c._errno().* = saved_errno;
     _ = active_handlers.fetchAdd(1, .seq_cst);
     defer _ = active_handlers.fetchSub(1, .seq_cst);
-    if (sig != .ALRM) shutdown_requested.store(true, .seq_cst);
+    shutdown_requested.store(true, .seq_cst);
     const fd = wake_fd.load(.seq_cst);
     if (fd >= 0) notify(fd);
 }

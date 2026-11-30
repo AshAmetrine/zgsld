@@ -1,6 +1,4 @@
-const std = @import("std");
 const ipc = @import("ipc");
-const env_mod = @import("env.zig");
 const Runtime = @import("Runtime.zig");
 const WorkerConfig = @import("../WorkerConfig.zig");
 
@@ -13,43 +11,21 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
         .service_name = value.service_name,
         .vt = session_vt,
     });
-    defer runtime.auth.end();
+    defer {
+        runtime.worker_conn.beginCleanup() catch {};
+        runtime.auth.end();
+    }
 
-    var session = blk: {
-        defer worker_config.closeFiles(runtime.io);
-
-        var tty_file = try session_vt.openSessionTty(runtime.io);
-        errdefer if (tty_file.handle > 2) tty_file.close(runtime.io);
-
-        var authenticated = try runtime.openAuthSession(session_vt, null, .greeter);
-        defer authenticated.env.deinit();
-        const envmap = &authenticated.env;
-        const user_info = try env_mod.applyUserEnv(authenticated.username, envmap);
-
-        try env_mod.applyTermEnv(envmap, runtime.env_map);
-        for (settings.launch.environment) |variable| {
-            try envmap.put(variable.name, variable.value);
-        }
-
-        const session_info: ipc.SessionInfo = .{
-            .session_type = settings.session_type,
-            .command = .{
-                .session_cmd = settings.command,
-                .source_profile = false,
-            },
-        };
-
-        break :blk try runtime.spawnSession(.{
-            .session_info = session_info,
-            .envmap = envmap,
-            .user_info = user_info,
-            .vt = session_vt,
-            .tty_file = tty_file,
-            .stderr = .inherit,
-            .inherit_files = settings.launch.inherit_files,
-        });
+    const session_info: ipc.SessionInfo = .{
+        .session_type = settings.session_type,
+        .command = .{
+            .session_cmd = settings.command,
+            .source_profile = false,
+        },
     };
-    defer session.deinit(runtime.io);
-
-    try session.wait();
+    try runtime.runSession(.{
+        .info = session_info,
+        .class = .greeter,
+        .launch = worker_config.takeGreeterLaunch(),
+    });
 }

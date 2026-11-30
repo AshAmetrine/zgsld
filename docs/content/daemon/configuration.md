@@ -20,6 +20,9 @@ vt = current
 # PAM service used for user authentication and session management
 service_name = zgsld
 
+# Optional command run as the session user after logout
+logout_command =
+
 [autologin]
 # Autologin user
 user =
@@ -97,6 +100,19 @@ Example:
 ```ini
 [session]
 service_name = login
+```
+
+#### `logout_command`
+
+Runs a shell command as the session user after their session process exits.
+
+- Default: unset
+
+Example:
+
+```ini
+[session]
+logout_command = /usr/local/bin/session-cleanup
 ```
 
 ### `[autologin]`

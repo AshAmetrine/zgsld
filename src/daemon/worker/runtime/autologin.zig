@@ -15,30 +15,20 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
         .service_name = opts.service_name,
         .vt = session_vt,
     });
-    defer runtime.auth.end();
+    defer {
+        runtime.worker_conn.beginCleanup() catch {};
+        runtime.auth.end();
+    }
     switch (try runtime.auth.authorize()) {
         .success => {},
         .rejected => return error.AuthRejected,
         .cancelled => return error.AuthCancelled,
     }
 
-    var session = blk: {
-        const tty_file = try session_vt.openSessionTty(runtime.io);
-        errdefer if (tty_file.handle > 2) tty_file.close(runtime.io);
-
-        var session_envmap = std.process.Environ.Map.init(runtime.allocator);
-        defer session_envmap.deinit();
-        if (opts.info.session_type == .x11) {
-            try session_envmap.put("XDG_SESSION_TYPE", "x11");
-        }
-        break :blk try runtime.startSession(.{
-            .info = opts.info,
-            .env_map = &session_envmap,
-            .vt = session_vt,
-            .tty_file = tty_file,
-        });
-    };
-    defer session.deinit(runtime.io);
-
-    try session.wait();
+    var session_envmap = std.process.Environ.Map.init(runtime.allocator);
+    defer session_envmap.deinit();
+    if (opts.info.session_type == .x11) {
+        try session_envmap.put("XDG_SESSION_TYPE", "x11");
+    }
+    try runtime.runSession(.{ .info = opts.info, .env_map = &session_envmap });
 }

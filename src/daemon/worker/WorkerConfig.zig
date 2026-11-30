@@ -8,6 +8,7 @@ const Endpoint = @import("../Endpoint.zig");
 const WorkerConfig = @This();
 
 service_name: [:0]const u8,
+logout_command: ?[:0]const u8 = null,
 vt: Config.Vt,
 x11: ?Config.X11Config = null,
 session: Session,
@@ -41,6 +42,7 @@ pub fn init(
             .user, .autologin => config.session.service_name,
         },
         .vt = config.vt,
+        .logout_command = if (session_class == .greeter) null else config.session.logout_command,
         .x11 = if (build_options.x11_support) config.x11 else null,
         .session = switch (session_class) {
             .user => .{ .user = ipc_file orelse return error.MissingIpcFd },
@@ -60,6 +62,10 @@ pub fn init(
 }
 
 pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
+    if (self.logout_command) |command| {
+        if (std.mem.findScalar(u8, command, 0) != null) return error.InvalidStartup;
+        if (self.session == .greeter) return error.InvalidStartup;
+    }
     if (self.service_name.len == 0 or
         std.mem.findScalar(u8, self.service_name, 0) != null)
     {
@@ -131,12 +137,19 @@ pub const Received = struct {
         return file;
     }
 
+    pub fn takeGreeterLaunch(self: *Received) Endpoint.Launch {
+        std.debug.assert(self.files_owned);
+        const launch = self.value.session.greeter.launch;
+        self.files_owned = false;
+        return launch;
+    }
+
     pub fn closeFiles(self: *Received, io: std.Io) void {
         if (!self.files_owned) return;
         self.files_owned = false;
         switch (self.value.session) {
             .user => |file| file.close(io),
-            .greeter => |settings| for (settings.launch.inherit_files) |file| file.close(io),
+            .greeter => |settings| std.Io.File.closeMany(io, settings.launch.inherit_files),
             .autologin => {},
         }
     }
