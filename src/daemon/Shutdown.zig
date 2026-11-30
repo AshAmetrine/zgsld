@@ -272,7 +272,9 @@ pub fn deinit(self: *Shutdown) void {
     for (&self.workers) |*worker| {
         if (worker.pid != null) self.requestStop(worker, 0);
     }
-    for (&self.workers) |*worker| self.stop(worker);
+    for (&self.workers) |*worker| {
+        if (worker.pid != null) self.waitForStop(worker);
+    }
     self.mutex.lockUncancelable(self.io);
     self.stopped = true;
     self.mutex.unlock(self.io);
@@ -369,6 +371,10 @@ pub fn waitChecked(self: *Shutdown, worker: *Worker) !void {
 pub fn stop(self: *Shutdown, worker: *Worker) void {
     if (worker.pid == null) return;
     self.requestStop(worker, 0);
+    self.waitForStop(worker);
+}
+
+fn waitForStop(self: *Shutdown, worker: *Worker) void {
     _ = self.wait(worker) catch |err| log.err("Failed to wait for worker: {s}", .{@errorName(err)});
 }
 
