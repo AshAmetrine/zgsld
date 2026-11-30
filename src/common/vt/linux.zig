@@ -9,7 +9,7 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
     var console = try openVtControlDevice(io);
     defer console.close(io);
 
-    const active = queryCurrentTtyNumber(console.handle) catch null;
+    const active = queryActiveTtyNumber(console.handle) catch null;
     if (active == vt_num) return;
 
     var setactivate = std.mem.zeroes(c.struct_vt_setactivate);
@@ -27,6 +27,17 @@ pub fn waitActive(tty_fd: std.posix.fd_t, vt_num: u8) !void {
 }
 
 pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
+    var device: c_uint = undefined;
+    if (c.ioctl(tty_fd, c.TIOCGDEV, &device) != 0) return error.FailedToGetTtyDevice;
+
+    const number = c.minor(device);
+    if (c.major(device) != c.TTY_MAJOR or number == 0 or number > c.MAX_NR_CONSOLES) {
+        return error.InvalidTty;
+    }
+    return @intCast(number);
+}
+
+pub fn queryActiveTtyNumber(tty_fd: std.posix.fd_t) !u8 {
     var state = std.mem.zeroes(c.struct_vt_stat);
     const status = c.ioctl(tty_fd, c.VT_GETSTATE, &state);
     if (status != 0) return error.FailedToGetTtyState;
