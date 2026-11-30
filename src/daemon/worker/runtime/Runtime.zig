@@ -133,6 +133,10 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     defer arena.deinit();
     const allocator = arena.allocator();
     const groups = try utils.getGroups(allocator, user_info);
+
+    // Clear the terminal before starting a greeter/user session.
+    tty_file.writeStreamingAll(self.io, "\x1b[2J\x1b[H") catch {};
+
     var xserver: if (build_options.x11_support) ?XServer else void =
         if (build_options.x11_support and opts.info.session_type == .x11)
             try XServer.spawn(self.allocator, .{
