@@ -243,16 +243,9 @@ fn runAutologin(
 
     if (autologin.timeout_seconds != 0) {
         try config.vt.activate(process.io);
-        var watcher = config.vt.watchInput(process.io) catch |err| {
-            if (Shutdown.shutdownRequested()) return;
-            log.warn("Failed to watch for autologin interruption: {s}", .{@errorName(err)});
-            return;
-        };
-        defer watcher.deinit(process.io);
-
         const interrupted = waitAutologinCountdown(
             process.io,
-            &watcher,
+            config.vt,
             autologin.timeout_seconds,
         ) catch |err| {
             if (Shutdown.shutdownRequested()) return;
@@ -303,7 +296,9 @@ fn createAutologinMarker(io: std.Io) bool {
     return true;
 }
 
-fn waitAutologinCountdown(io: std.Io, watcher: *Config.Vt.InputWatcher, timeout_seconds: u64) !bool {
+fn waitAutologinCountdown(io: std.Io, vt: Config.Vt, timeout_seconds: u64) !bool {
+    var watcher = try vt.watchInput(io);
+    defer watcher.deinit(io);
     defer clearAutologinCountdown(io, &watcher.file);
 
     var remaining = timeout_seconds;
