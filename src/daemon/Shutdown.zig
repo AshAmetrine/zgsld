@@ -345,7 +345,12 @@ pub fn requestStop(self: *Shutdown, worker: *Worker, grace_seconds: c_uint) void
     self.wake();
 }
 
-pub fn wait(self: *Shutdown, worker: *Worker) !std.process.Child.Term {
+const WaitResult = struct {
+    term: std.process.Child.Term,
+    forced: bool,
+};
+
+fn wait(self: *Shutdown, worker: *Worker) !WaitResult {
     const protection = self.io.swapCancelProtection(.blocked);
     defer _ = self.io.swapCancelProtection(protection);
     const term = try worker.process.wait(self.io);
@@ -354,23 +359,18 @@ pub fn wait(self: *Shutdown, worker: *Worker) !std.process.Child.Term {
     worker.drain(self);
     worker.killChildren();
     worker.children.deinit(self.allocator);
-    worker.children = .empty;
-    worker.pid = null;
-    worker.connected = false;
-    worker.phase = .running;
     _ = std.c.close(worker.socket);
-    worker.socket = -1;
     if (worker.ipc) |fd| _ = std.c.close(fd);
-    worker.ipc = null;
+    const result: WaitResult = .{ .term = term, .forced = worker.forced };
+    worker.* = .{};
     self.wake();
-    return term;
+    return result;
 }
 
 pub fn waitChecked(self: *Shutdown, worker: *Worker) !void {
-    if (worker.process.id == null) return;
-    const term = try self.wait(worker);
-    if (worker.forced) return;
-    if (term != .exited or term.exited != 0) return error.WorkerError;
+    if (worker.pid == null or worker.process.id == null) return;
+    const result = try self.wait(worker);
+    if (!result.forced and !result.term.success()) return error.WorkerError;
 }
 
 pub fn stop(self: *Shutdown, worker: *Worker) void {
