@@ -29,7 +29,11 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
     const status = c.ioctl(tty_file.handle, c.VT_ACTIVATE, @as(c_int, vt_num));
     if (status != 0) return error.FailedToActivateTty;
 
-    const wait_status = c.ioctl(tty_file.handle, c.VT_WAITACTIVE, @as(c_int, vt_num));
+    try waitActive(tty_file.handle, vt_num);
+}
+
+pub fn waitActive(tty_fd: std.posix.fd_t, vt_num: u8) !void {
+    const wait_status = c.ioctl(tty_fd, c.VT_WAITACTIVE, @as(c_int, vt_num));
     if (wait_status != 0) return error.FailedToWaitForActiveTty;
 }
 

@@ -79,6 +79,17 @@ pub fn run(process: ProcessContext, opts: RunOptions) !void {
     if (build_options.x11_support and opts.config.x11.startup_timeout_seconds == 0) {
         return error.InvalidX11StartupTimeout;
     }
+    if (!build_options.x11_support and opts.config.greeter.session_type == .x11) {
+        log.err("Greeter X11 session type requested, but zgsld was built without X11 support", .{});
+        return error.X11UnsupportedBuild;
+    }
+    if (!userExists(opts.config.greeter.user)) {
+        log.err("Greeter user not found: {s}", .{opts.config.greeter.user});
+        return error.GreeterUserNotFound;
+    }
+
+    // Wait before catching SIGTERM so it can stop the daemon during the ioctl.
+    if (!opts.config.switch_vt) try opts.config.vt.waitActive(process.io);
 
     var shutdown = try Shutdown.init(process.gpa, process.io);
     defer shutdown.deinit();
@@ -96,16 +107,7 @@ fn runSessions(
     exe_path: []const u8,
     shutdown: *Shutdown,
 ) !void {
-    if (!build_options.x11_support and opts.config.greeter.session_type == .x11) {
-        log.err("Greeter X11 session type requested, but zgsld was built without X11 support", .{});
-        return error.X11UnsupportedBuild;
-    }
-
-    if (!userExists(opts.config.greeter.user)) {
-        log.err("Greeter user not found: {s}", .{opts.config.greeter.user});
-        return error.GreeterUserNotFound;
-    }
-
+    if (opts.config.switch_vt) try opts.config.vt.activate(process.io);
     try opts.config.vt.normalize(process.io);
 
     if (shouldRunAutologin(opts.config)) {
@@ -242,7 +244,6 @@ fn runAutologin(
     const autologin = config.autologin;
 
     if (autologin.timeout_seconds != 0) {
-        try config.vt.activate(process.io);
         const interrupted = waitAutologinCountdown(
             process.io,
             config.vt,

@@ -58,6 +58,7 @@ const AutologinConfig = struct {
 /// VT handling policy for greeter/session startup.
 /// `unmanaged` uses tty/VT context established by an external launcher.
 vt: Vt = .current,
+switch_vt: bool = true,
 
 greeter: GreeterConfig = .{},
 session: SessionConfig = .{},

@@ -16,6 +16,9 @@ See [`res/zgsld.ini`](https://github.com/ashametrine/zgsld/blob/main/res/zgsld.i
 # valid values: current, unmanaged, or a VT number
 vt = current
 
+# Switch to the configured VT instead of waiting for it at startup.
+switch_vt = true
+
 [session]
 # PAM service used for user authentication and session management
 service_name = zgsld
@@ -79,12 +82,31 @@ Use `current` when zgsld is started with a current controlling TTY.
 
 Use `unmanaged` when another launcher is already responsible for VT setup. In this mode, zgsld avoids managing the controlling TTY and respects environment such as `XDG_VTNR`.
 
-Use a number when zgsld should switch to a specific VT before starting the greeter or session.
+Use a number to select a specific VT. See [`switch_vt`](#switch_vt) to choose
+whether zgsld switches to it or waits for it at startup.
 
 Example:
 
 ```ini
 vt = current
+```
+
+### `switch_vt`
+
+Controls whether zgsld switches the active virtual terminal.
+
+- Default: `true`
+- Valid values: `true`, `false`
+
+When `false`, zgsld waits at startup for that VT to become active before starting the greeter or autologin.
+
+if `vt` is set to `current` or `unmanaged`, this setting has no effect.
+
+Example:
+
+```ini
+vt = 2
+switch_vt = false
 ```
 
 ### `[session]`

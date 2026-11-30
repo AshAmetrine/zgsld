@@ -49,6 +49,17 @@ pub const Vt = union(enum) {
         try platform.activate(io, vt_num);
     }
 
+    pub fn waitActive(self: Vt, io: std.Io) !void {
+        const number = switch (self) {
+            .number => |number| number,
+            .unmanaged, .current => return,
+        };
+        if (number == 0) return error.InvalidTty;
+        const tty_file = try self.openDevice(io, .read_write);
+        defer tty_file.close(io);
+        try platform.waitActive(tty_file.handle, number);
+    }
+
     pub fn open(self: Vt, io: std.Io, mode: std.Io.Dir.OpenFileOptions.Mode) !std.Io.File {
         return switch (self) {
             .unmanaged, .current => openControllingTty(io, mode),
@@ -99,14 +110,11 @@ pub const Vt = union(enum) {
     }
 
     pub fn normalize(self: Vt, io: std.Io) !void {
-        try self.activate(io);
         if (self != .unmanaged) try self.setTextMode(io);
         self.resetTermios(io);
     }
 
     pub fn openSessionTty(self: Vt, io: std.Io) !std.Io.File {
-        try self.activate(io);
-
         var tty_file = try self.openDevice(io, .read_write);
         errdefer if (tty_file.handle > 2) tty_file.close(io);
 

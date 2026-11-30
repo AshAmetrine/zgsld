@@ -157,7 +157,6 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
         _ = envmap.swapRemove("ZGSLD_WORKER_FD");
     }
     const session_environ = try envmap.createPosixBlock(allocator, .{});
-    // The session VT is already active. Reactivation would reset Xorg's VT mode.
     var child = try self.runSessionCommand(.{
         .cmd = opts.info.command,
         .environ = session_environ.slice,
