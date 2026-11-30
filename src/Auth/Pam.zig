@@ -114,8 +114,7 @@ fn openSession(interface: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInf
     var env_allocator: std.heap.BufferFirstAllocator = .init(&env_buf, self.allocator);
     const allocator = env_allocator.allocator();
     for (opts.env) |variable| {
-        const assignment = try std.fmt.allocPrintSentinel(
-            allocator,
+        const assignment = try allocator.printSentinel(
             "{s}={s}",
             .{ variable.name, variable.value },
             0,
