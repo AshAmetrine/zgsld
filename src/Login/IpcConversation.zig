@@ -4,7 +4,7 @@ const Auth = @import("auth");
 const IpcConversation = @This();
 
 io: std.Io,
-connection: *ipc.Connection,
+connection: ?*ipc.Connection,
 failure: ?anyerror = null,
 
 pub fn interface(self: *IpcConversation) Auth.Conversation {
@@ -20,8 +20,9 @@ fn prompt(ctx: *anyopaque, request: Auth.Conversation.Prompt, response_buf: []u8
 }
 
 fn requestResponse(self: *IpcConversation, request: Auth.Conversation.Prompt, buf: []u8) ![]const u8 {
-    try self.connection.writeEvent(self.io, &.{ .auth_prompt = request });
-    const event = try self.connection.readEvent(self.io, buf);
+    const connection = self.connection orelse return error.PromptNotExpected;
+    try connection.writeEvent(self.io, &.{ .auth_prompt = request });
+    const event = try connection.readEvent(self.io, buf);
     return switch (event) {
         .auth_response => |response| blk: {
             if (response.len > buf.len) return error.BufferTooSmall;
@@ -36,7 +37,8 @@ fn requestResponse(self: *IpcConversation, request: Auth.Conversation.Prompt, bu
 
 fn message(ctx: *anyopaque, info: Auth.Conversation.Message) !void {
     const self: *IpcConversation = @ptrCast(@alignCast(ctx));
-    self.connection.writeEvent(self.io, &.{ .auth_message = info }) catch |err| {
+    const connection = self.connection orelse return;
+    connection.writeEvent(self.io, &.{ .auth_message = info }) catch |err| {
         self.failure = err;
         return err;
     };

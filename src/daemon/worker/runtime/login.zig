@@ -31,6 +31,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     var request = try login.nextSession() orelse return;
     defer request.env.deinit();
     if (signals.shutdownRequested()) return;
+    login.conversation.connection = null;
     connection.interface.close(runtime.io);
     try runtime.runSession(.{ .info = request.info, .env_map = &request.env });
 }

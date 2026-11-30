@@ -49,6 +49,7 @@ pub fn deinit(self: *Login) void {
 /// Connection-owned request data also expires on the next connection read or close.
 pub fn nextSession(self: *Login) !?Request {
     self.endAttempt();
+    self.conversation.connection = self.opts.connection;
     errdefer self.endAttempt();
     while (true) {
         std.crypto.secureZero(u8, &self.event_buf);
