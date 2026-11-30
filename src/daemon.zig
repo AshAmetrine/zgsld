@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 pub const ipc = @import("ipc");
 pub const Auth = @import("auth");
 pub const Worker = @import("common").Worker;
@@ -108,7 +109,6 @@ fn runSessions(
     try opts.config.vt.normalize(process.io);
 
     if (shouldRunAutologin(opts.config)) {
-        defer opts.config.vt.normalize(process.io) catch {};
         if (Shutdown.shutdownRequested()) return;
         try runAutologin(process, exe_path, opts.config, shutdown);
         if (Shutdown.shutdownRequested()) return;
@@ -236,6 +236,9 @@ fn runAutologin(
     config: Config,
     shutdown: *Shutdown,
 ) !void {
+    if (!createAutologinMarker(process.io)) return;
+    defer config.vt.normalize(process.io) catch {};
+
     const autologin = config.autologin;
 
     if (autologin.timeout_seconds != 0) {
@@ -275,6 +278,29 @@ fn runAutologin(
         if (Shutdown.shutdownRequested()) return;
         log.warn("Autologin failed: {s}", .{@errorName(err)});
     };
+}
+
+fn createAutologinMarker(io: std.Io) bool {
+    const path = switch (builtin.os.tag) {
+        .linux => "/run/zgsld-autologin",
+        .freebsd => "/var/run/zgsld-autologin",
+        else => unreachable,
+    };
+    const marker = std.Io.Dir.createFileAbsolute(io, path, .{
+        .exclusive = true,
+        .truncate = false,
+        .permissions = .fromMode(0o600),
+    }) catch |err| {
+        if (err != error.PathAlreadyExists) {
+            log.warn("Could not create autologin marker {s}: {s}; starting greeter", .{
+                path,
+                @errorName(err),
+            });
+        }
+        return false;
+    };
+    marker.close(io);
+    return true;
 }
 
 fn waitAutologinCountdown(io: std.Io, watcher: *Config.Vt.InputWatcher, timeout_seconds: u64) !bool {
