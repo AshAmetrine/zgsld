@@ -18,8 +18,8 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
     var tty_file = try std.Io.Dir.openFileAbsolute(io, tty_path, .{ .mode = .read_write });
     defer tty_file.close(io);
 
-    var active: c_int = 0;
-    if (c.ioctl(tty_file.handle, c.VT_GETACTIVE, &active) == 0 and active == vt_num) return;
+    const active = queryActiveTtyNumber(tty_file.handle) catch null;
+    if (active == vt_num) return;
 
     var mode = std.mem.zeroes(c.struct_vt_mode);
     mode.mode = c.VT_AUTO;
@@ -46,6 +46,12 @@ pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
     const number = std.math.cast(u8, tty_index) orelse return error.InvalidTty;
     if (number == 0) return error.InvalidTty;
     return number;
+}
+
+pub fn queryActiveTtyNumber(tty_fd: std.posix.fd_t) !u8 {
+    var active: c_int = 0;
+    if (c.ioctl(tty_fd, c.VT_GETACTIVE, &active) != 0) return error.FailedToGetActiveTty;
+    return std.math.cast(u8, active) orelse error.InvalidTty;
 }
 
 pub fn parseTtyNumberFromPath(tty_path: []const u8) !u8 {

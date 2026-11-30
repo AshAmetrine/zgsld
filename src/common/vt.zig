@@ -49,6 +49,8 @@ pub const Vt = union(enum) {
         try platform.activate(io, vt_num);
     }
 
+    pub const queryActiveTtyNumber = platform.queryActiveTtyNumber;
+
     pub fn waitActive(self: Vt, io: std.Io) !void {
         const number = switch (self) {
             .number => |number| number,

@@ -79,6 +79,7 @@ fn runWorker(
         .auth = auth,
         .logout_command = value.logout_command,
         .vt = value.vt,
+        .greeter_vt = value.greeter_vt,
         .x11 = if (build_options.x11_support) value.x11.? else {},
     };
     switch (value.session) {

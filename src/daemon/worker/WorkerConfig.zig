@@ -10,6 +10,7 @@ const WorkerConfig = @This();
 service_name: [:0]const u8,
 logout_command: ?[:0]const u8 = null,
 vt: Config.Vt,
+greeter_vt: ?u8 = null,
 x11: ?Config.X11Config = null,
 session: Session,
 
@@ -36,12 +37,19 @@ pub fn init(
     ipc_file: ?std.Io.File,
     launch: ?Endpoint.Launch,
 ) !WorkerConfig {
+    const greeter_vt = if (build_options.x11_support and
+        session_class != .greeter and config.greeter.session_type != .x11 and
+        config.vt == .number and config.x11.vt != null and config.x11.vt != config.vt.number)
+        config.vt.number
+    else
+        null;
     return .{
         .service_name = switch (session_class) {
             .greeter => config.greeter.service_name orelse config.session.service_name,
             .user, .autologin => config.session.service_name,
         },
         .vt = config.vt,
+        .greeter_vt = greeter_vt,
         .logout_command = if (session_class == .greeter) null else config.session.logout_command,
         .x11 = if (build_options.x11_support) config.x11 else null,
         .session = switch (session_class) {
@@ -73,6 +81,10 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
     }
     const vt = self.vt;
     if (vt == .number and vt.number == 0) return error.InvalidTty;
+    if (self.greeter_vt) |number| {
+        if (number == 0) return error.InvalidTty;
+        if (!build_options.x11_support or self.session == .greeter) return error.InvalidStartup;
+    }
     if (build_options.x11_support) {
         const x11 = self.x11 orelse return error.InvalidStartup;
         if (std.mem.findScalar(u8, x11.command, 0) != null) return error.InvalidStartup;

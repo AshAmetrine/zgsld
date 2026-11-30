@@ -5,6 +5,7 @@ const env_mod = @import("env.zig");
 const build_options = @import("build_options");
 const XServer = if (build_options.x11_support) @import("session/XServer.zig");
 const utils = @import("user.zig");
+const signals = @import("signals.zig");
 const Auth = @import("auth");
 const UserInfo = utils.UserInfo;
 const Config = @import("common").Config;
@@ -24,6 +25,7 @@ env_map: *const std.process.Environ.Map,
 auth: *Auth,
 logout_command: ?[:0]const u8 = null,
 vt: Vt,
+greeter_vt: ?u8 = null,
 x11: X11Options,
 
 pub fn resolveSessionVt(self: *const Runtime, session_type: ipc.SessionType) Vt {
@@ -132,22 +134,37 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     const allocator = arena.allocator();
     const groups = try utils.getGroups(allocator, user_info);
     var xserver: if (build_options.x11_support) ?XServer else void =
-        if (build_options.x11_support) null else {};
-    defer if (build_options.x11_support) {
-        if (xserver) |*server| server.deinit(self.io);
+        if (build_options.x11_support and opts.info.session_type == .x11)
+            try XServer.spawn(self.allocator, .{
+                .io = self.io,
+                .worker_conn = self.worker_conn,
+                .command = self.x11.command,
+                .startup_timeout_seconds = self.x11.startup_timeout_seconds,
+                .envmap = envmap,
+                .vt = vt,
+                .user = user_info,
+                .groups = groups,
+            })
+        else if (build_options.x11_support)
+            null
+        else {};
+    defer if (build_options.x11_support) cleanup: {
+        const server = if (xserver) |*server| server else break :cleanup;
+        // Let Xorg restore the foreground VT before checking it.
+        server.deinit(self.io);
+        if (signals.shutdownRequested() or vt != .number) break :cleanup;
+        const number = self.greeter_vt orelse break :cleanup;
+        const active = Vt.queryActiveTtyNumber(tty_file.handle) catch |err| {
+            log.warn("Could not query the active VT: {s}", .{@errorName(err)});
+            break :cleanup;
+        };
+        if (active != vt.number) break :cleanup;
+
+        const greeter_vt: Vt = .{ .number = number };
+        greeter_vt.activate(self.io) catch |err| {
+            log.warn("Could not restore greeter VT {d}: {s}", .{ number, @errorName(err) });
+        };
     };
-    if (build_options.x11_support and opts.info.session_type == .x11) {
-        xserver = try XServer.spawn(self.allocator, .{
-            .io = self.io,
-            .worker_conn = self.worker_conn,
-            .command = self.x11.command,
-            .startup_timeout_seconds = self.x11.startup_timeout_seconds,
-            .envmap = envmap,
-            .vt = vt,
-            .user = user_info,
-            .groups = groups,
-        });
-    }
 
     // Use the configured home for chdir even if the session overrides HOME.
     const home = try allocator.dupeSentinel(u8, envmap.get("HOME") orelse "/", 0);
