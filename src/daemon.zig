@@ -20,12 +20,10 @@ pub const RunOptions = struct {
     config: Config,
 };
 
-pub const WorkerCallback = *const fn (std.process.Init, Worker) anyerror!void;
-
 pub const DispatchOptions = struct {
     daemon: *const fn (std.process.Init) anyerror!void,
     greeter: ?*const fn (std.process.Init) anyerror!void = null,
-    worker: ?WorkerCallback = null,
+    worker: ?*const fn (std.process.Init, Worker) anyerror!void = null,
 };
 
 /// Dispatches workers first, then the supplied greeter for an inherited socket,

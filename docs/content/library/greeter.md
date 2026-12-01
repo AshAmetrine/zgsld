@@ -103,6 +103,24 @@ fn greeterMain(init: std.process.Init) !void {
 }
 ```
 
+To change the embedded daemon's configuration, pass a `.daemon.run` callback to `zgsld.dispatch`.
+The callback should supply `zgsld.embedded.Config` to `zgsld.embedded.run`:
+
+```zig
+pub fn main(init: std.process.Init) !void {
+    try zgsld.dispatch(init, .{
+        .greeter = greeterMain,
+        .daemon = .{ .run = daemonMain },
+    });
+}
+
+fn daemonMain(init: std.process.Init) !void {
+    try zgsld.embedded.run(.fromInit(&init), .{
+        .switch_vt = false,
+    });
+}
+```
+
 ## Connecting to other daemons
 
 To connect to a different daemon, use an `ipc.Connection` that implements the daemon's protocol.

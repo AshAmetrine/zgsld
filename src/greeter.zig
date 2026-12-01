@@ -1,15 +1,13 @@
 const std = @import("std");
 const build_options = @import("build_options");
-const daemon = if (build_options.embed_daemon) @import("daemon") else void;
+const daemon = @import("daemon");
 const common = @import("common");
 pub const ProcessContext = common.ProcessContext;
-pub const Worker = common.Worker;
-pub const Auth = @import("auth");
-pub const Config = common.Config;
 pub const Connector = @import("greeter/Connector.zig");
 pub const ipc = @import("ipc");
 
 pub const desktop = @import("greeter/desktop.zig");
+pub const embedded = @import("greeter/embedded.zig");
 pub const users = @import("greeter/users.zig");
 
 test {
@@ -23,7 +21,7 @@ pub const DispatchOptions = struct {
 
     pub const Daemon = struct {
         run: ?*const fn (std.process.Init) anyerror!void = null,
-        worker: ?*const fn (std.process.Init, Worker) anyerror!void = null,
+        worker: ?*const fn (std.process.Init, embedded.Worker) anyerror!void = null,
     };
 };
 
@@ -40,18 +38,5 @@ pub fn dispatch(init: std.process.Init, opts: DispatchOptions) !void {
 }
 
 fn defaultDaemon(init: std.process.Init) !void {
-    try runEmbedded(.fromInit(&init), .{});
-}
-
-pub const EmbeddedOptions = struct {
-    config: Config = .{},
-};
-
-/// Runs the embedded daemon, relaunching this executable as its greeter.
-/// Configuration is borrowed until return.
-pub fn runEmbedded(process: ProcessContext, opts: EmbeddedOptions) !void {
-    if (build_options.embed_daemon) {
-        return @import("greeter/embedded.zig").run(process, opts.config);
-    }
-    return error.EmbeddedDaemonDisabled;
+    try embedded.run(.fromInit(&init), .{});
 }

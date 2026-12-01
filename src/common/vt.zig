@@ -62,7 +62,7 @@ pub const Vt = union(enum) {
         try platform.waitActive(tty_file.handle, number);
     }
 
-    pub fn open(self: Vt, io: std.Io, mode: std.Io.Dir.OpenFileOptions.Mode) !std.Io.File {
+    fn open(self: Vt, io: std.Io, mode: std.Io.Dir.OpenFileOptions.Mode) !std.Io.File {
         return switch (self) {
             .unmanaged, .current => openControllingTty(io, mode),
             .number => self.openDevice(io, mode),
@@ -148,11 +148,11 @@ pub const Vt = union(enum) {
         tcsetattr(tty_file.handle, termios) catch {};
     }
 
-    pub const InputWatcher = struct {
+    const InputWatcher = struct {
         file: std.Io.File,
         original: c.struct_termios,
 
-        pub fn init(target_vt: Vt, io: std.Io) !InputWatcher {
+        fn init(target_vt: Vt, io: std.Io) !InputWatcher {
             var tty_file = try target_vt.open(io, .read_write);
             errdefer tty_file.close(io);
 

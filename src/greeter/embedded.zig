@@ -1,11 +1,18 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const daemon = @import("daemon");
 const common = @import("common");
-const Config = common.Config;
 const ProcessContext = common.ProcessContext;
 const log = std.log.scoped(.zgsld);
 
+pub const Config = common.Config;
+pub const Worker = common.Worker;
+pub const Auth = @import("auth");
+
+/// Runs the embedded daemon, relaunching this executable as its greeter.
 pub fn run(process: ProcessContext, config: Config) !void {
+    if (!build_options.embed_daemon) return error.EmbeddedDaemonDisabled;
+
     var zgsld_config = config;
     var self_exe_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const self_exe_path_len = try std.process.executablePath(process.io, &self_exe_path_buf);
