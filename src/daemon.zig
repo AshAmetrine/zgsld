@@ -4,6 +4,7 @@ pub const ipc = @import("ipc");
 pub const Auth = @import("auth");
 pub const Worker = @import("common").Worker;
 pub const Endpoint = @import("daemon/Endpoint.zig");
+pub const UnixListener = @import("daemon/UnixListener.zig");
 pub const ProcessContext = @import("common").ProcessContext;
 const SocketPair = @import("common").SocketPair;
 const worker = @import("daemon/worker.zig");
