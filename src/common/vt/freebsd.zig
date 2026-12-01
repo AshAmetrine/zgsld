@@ -54,8 +54,88 @@ pub fn queryActiveTtyNumber(tty_fd: std.posix.fd_t) !u8 {
     return std.math.cast(u8, active) orelse error.InvalidTty;
 }
 
+pub fn queryFreeTtyNumber(allocator: std.mem.Allocator, io: std.Io, minimum: u8) !u8 {
+    const console = try openVtControlDevice(io);
+    defer console.close(io);
+
+    var number: c_int = undefined;
+    switch (std.posix.errno(c.ioctl(console.handle, c.VT_OPENQRY, &number))) {
+        .SUCCESS => {},
+        .INVAL => return error.NoAvailableVt,
+        // /dev/console can be backed by a serial TTY.
+        .NOTTY => return findFreeTtyNumber(allocator, minimum),
+        else => return error.FailedToQueryFreeTty,
+    }
+    if (number == 0) return error.InvalidTty;
+    const first = std.math.cast(u8, number) orelse return error.InvalidTty;
+    if (first >= minimum) return first;
+
+    return findFreeTtyNumber(allocator, minimum);
+}
+
+fn findFreeTtyNumber(allocator: std.mem.Allocator, minimum: u8) !u8 {
+    var tty_records = try queryTtyRecords(allocator);
+    defer tty_records.deinit(allocator);
+
+    var selected: ?u8 = null;
+    for (tty_records.items) |record| {
+        if (record.xt_size != @sizeOf(c.struct_xtty)) return error.VtAvailabilityUnknown;
+        if (record.xt_flags & (c.TF_OPENED | c.TF_GONE | c.TF_OPENCLOSE) != 0) continue;
+
+        var name: [c.SPECNAMELEN + 1]u8 = undefined;
+        const device_name = queryDeviceName(record.xt_dev, &name) orelse continue;
+        const number = parseTtyNumberFromName(device_name) catch continue;
+        if (number < minimum) continue;
+        selected = if (selected) |previous| @min(previous, number) else number;
+    }
+    return selected orelse error.VtAvailabilityUnknown;
+}
+
+fn queryTtyRecords(allocator: std.mem.Allocator) !std.ArrayList(c.struct_xtty) {
+    const record_size = @sizeOf(c.struct_xtty);
+    var tty_records: std.ArrayList(c.struct_xtty) = .empty;
+    errdefer tty_records.deinit(allocator);
+
+    for (0..2) |_| {
+        var len: usize = 0;
+        if (std.c.sysctlbyname("kern.ttys", null, &len, null, 0) != 0)
+            return error.FailedToQueryFreeTty;
+        if (len == 0) return error.VtAvailabilityUnknown;
+
+        const count = @divCeil(len, record_size);
+        try tty_records.ensureTotalCapacityPrecise(allocator, count);
+        const buffer = std.mem.sliceAsBytes(tty_records.unusedCapacitySlice()[0..count]);
+
+        switch (std.posix.errno(std.c.sysctlbyname("kern.ttys", buffer.ptr, &len, null, 0))) {
+            .SUCCESS => {},
+            .NOMEM => continue,
+            else => return error.FailedToQueryFreeTty,
+        }
+        if (len > buffer.len or len % record_size != 0)
+            return error.VtAvailabilityUnknown;
+
+        tty_records.items.len = len / record_size;
+        return tty_records;
+    }
+    return error.FailedToQueryFreeTty;
+}
+
+fn queryDeviceName(device: std.c.dev_t, buffer: []u8) ?[]const u8 {
+    var dev = device;
+    var len = buffer.len;
+    if (std.c.sysctlbyname("kern.devname", buffer.ptr, &len, &dev, @sizeOf(std.c.dev_t)) != 0)
+        return null;
+    return std.mem.sliceTo(buffer[0..len], 0);
+}
+
 pub fn parseTtyNumberFromPath(tty_path: []const u8) !u8 {
-    const suffix = std.mem.cutPrefix(u8, tty_path, "/dev/ttyv") orelse
+    const name = std.mem.cutPrefix(u8, tty_path, "/dev/") orelse
+        return error.InvalidTtyPath;
+    return parseTtyNumberFromName(name);
+}
+
+fn parseTtyNumberFromName(name: []const u8) !u8 {
+    const suffix = std.mem.cutPrefix(u8, name, "ttyv") orelse
         return error.InvalidTtyPath;
     if (suffix.len == 0) return error.InvalidTtyPath;
 

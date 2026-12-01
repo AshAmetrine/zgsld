@@ -8,4 +8,5 @@
 #include <sys/sysmacros.h>
 #elif defined(__FreeBSD__)
 #include <sys/consio.h>
+#include <sys/tty.h>
 #endif

@@ -38,11 +38,42 @@ pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
 }
 
 pub fn queryActiveTtyNumber(tty_fd: std.posix.fd_t) !u8 {
+    const state = try queryTtyState(tty_fd);
+    return std.math.cast(u8, state.v_active) orelse error.InvalidTty;
+}
+
+pub fn queryFreeTtyNumber(_: std.mem.Allocator, io: std.Io, minimum: u8) !u8 {
+    const console = try openVtControlDevice(io);
+    defer console.close(io);
+
+    var number: c_int = undefined;
+    if (c.ioctl(console.handle, c.VT_OPENQRY, &number) != 0)
+        return error.FailedToQueryFreeTty;
+    if (number == -1) return error.NoAvailableVt;
+    if (number == 0) return error.InvalidTty;
+    const first = std.math.cast(u8, number) orelse return error.InvalidTty;
+    if (first >= minimum) return first;
+
+    return queryFreeTtyFromState(console.handle, minimum);
+}
+
+fn queryFreeTtyFromState(tty_fd: std.posix.fd_t, minimum: u8) !u8 {
+    // VT_GETSTATE covers VTs 1 through 15. Bit zero represents /dev/tty0.
+    if (minimum > 15) return error.VtAvailabilityUnknown;
+    const state = try queryTtyState(tty_fd);
+    var number = minimum;
+    while (number <= 15) : (number += 1) {
+        const bit = @as(u16, 1) << @intCast(number);
+        if (state.v_state & bit == 0) return number;
+    }
+    return error.VtAvailabilityUnknown;
+}
+
+fn queryTtyState(tty_fd: std.posix.fd_t) !c.struct_vt_stat {
     var state = std.mem.zeroes(c.struct_vt_stat);
     const status = c.ioctl(tty_fd, c.VT_GETSTATE, &state);
     if (status != 0) return error.FailedToGetTtyState;
-
-    return std.math.cast(u8, state.v_active) orelse error.InvalidTty;
+    return state;
 }
 
 pub fn parseTtyNumberFromPath(tty_path: []const u8) !u8 {

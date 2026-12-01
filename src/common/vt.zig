@@ -51,6 +51,18 @@ pub const Vt = union(enum) {
 
     pub const queryActiveTtyNumber = platform.queryActiveTtyNumber;
 
+    /// Finds a free VT at or above the minimum without reserving it.
+    /// Uses the allocator for temporary storage on FreeBSD.
+    /// Returns error.NoAvailableVt if the kernel reports no free VTs, or
+    /// error.VtAvailabilityUnknown if no suitable VT can be identified.
+    pub fn queryFreeTtyNumber(
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        options: struct { minimum: u8 = 1 },
+    ) !u8 {
+        return platform.queryFreeTtyNumber(allocator, io, options.minimum);
+    }
+
     pub fn waitActive(self: Vt, io: std.Io) !void {
         const number = switch (self) {
             .number => |number| number,
