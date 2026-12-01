@@ -1,6 +1,6 @@
 const std = @import("std");
-const signals = @import("../../signals.zig");
-const Connection = @import("../../../Connection.zig");
+const signals = @import("../signals.zig");
+const Connection = @import("../../Connection.zig");
 const DisplayPipe = @This();
 
 read_file: std.Io.File,

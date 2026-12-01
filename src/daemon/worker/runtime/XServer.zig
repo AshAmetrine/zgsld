@@ -1,13 +1,13 @@
 const std = @import("std");
 pub const DisplayPipe = @import("XServer/DisplayPipe.zig");
-const utils = @import("../user.zig");
+const utils = @import("user.zig");
 const UserInfo = utils.UserInfo;
 const Vt = @import("common").Config.Vt;
-const tty = @import("../tty.zig");
+const tty = @import("tty.zig");
 
-const xauth = @import("xauth.zig");
+const xauth = @import("XServer/xauth.zig");
 const XServer = @This();
-const Connection = @import("../../Connection.zig");
+const Connection = @import("../Connection.zig");
 
 child: std.process.Child,
 worker_conn: *Connection,
