@@ -4,8 +4,10 @@
 //! - `x11` is `void` when built with `-Dx11=false`.
 
 const build_options = @import("build_options");
+const builtin = @import("builtin");
 const ipc = @import("ipc");
 pub const Vt = @import("vt.zig").Vt;
+const share_dir = if (builtin.os.tag == .freebsd) "/usr/local/share/" else "/usr/share/";
 
 pub const X11Config = struct {
     /// X server command, optionally with args.
@@ -18,7 +20,7 @@ pub const X11Config = struct {
     startup_timeout_seconds: u32 = 10,
 };
 
-const GreeterConfig = struct {
+pub const GreeterConfig = struct {
     /// System user that runs the greeter process.
     user: [:0]const u8 = build_options.greeter_user,
 
@@ -33,15 +35,21 @@ const GreeterConfig = struct {
     command: ?[]const u8 = null,
 };
 
-const SessionConfig = struct {
+pub const SessionConfig = struct {
     /// PAM service used for user authentication and session management.
     service_name: [:0]const u8 = build_options.service_name,
+
+    /// Directory searched first for Wayland desktop sessions.
+    wayland_dir: []const u8 = share_dir ++ "wayland-sessions",
+
+    /// Directory searched for desktop sessions requiring X11 support.
+    x11_dir: []const u8 = share_dir ++ "xsessions",
 
     /// Command run as the session user after logout.
     logout_command: ?[:0]const u8 = null,
 };
 
-const AutologinConfig = struct {
+pub const AutologinConfig = struct {
     /// User account to autologin. Unset/empty disables autologin.
     user: ?[:0]const u8 = null,
 

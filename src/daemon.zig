@@ -159,6 +159,8 @@ fn runSessions(
 
                 switch (try relay.run(
                     process.io,
+                    process.gpa,
+                    opts.config.session,
                     connection,
                     &worker_connection.interface,
                     shutdown,

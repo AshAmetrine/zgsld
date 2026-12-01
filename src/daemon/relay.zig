@@ -1,7 +1,8 @@
 const std = @import("std");
 const ipc = @import("ipc");
 const Shutdown = @import("Shutdown.zig");
-const build_options = @import("build_options");
+const Config = @import("common").Config;
+const session = @import("session.zig");
 
 const event_buf_size = 4096;
 
@@ -14,18 +15,38 @@ const ForwardIpcCtx = struct {
     stopping: bool = false,
     failure: ?union(enum) { worker: anyerror, client: anyerror } = null,
 
-    fn acceptSession(self: *ForwardIpcCtx, info: ipc.SessionInfo) !bool {
+    fn acceptSession(
+        self: *ForwardIpcCtx,
+        arena: std.mem.Allocator,
+        config: Config.SessionConfig,
+        request: ipc.SessionRequest,
+    ) !?session.Resolved {
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            if (!self.authenticated or self.failure != null) return error.UnexpectedEvent;
+        }
+        const result = session.resolve(
+            arena,
+            self.io,
+            config,
+            request,
+        );
+
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         if (!self.authenticated or self.failure != null) return error.UnexpectedEvent;
-        info.validate(build_options.x11_support) catch {
-            try self.connection.writeEvent(self.io, &.{ .err = .{ .code = .invalid_request } });
-            return false;
+        const resolved = result catch |err| switch (err) {
+            error.OutOfMemory, error.Canceled => return err,
+            else => {
+                try self.connection.writeEvent(self.io, &.{ .err = .{ .code = .invalid_request } });
+                return null;
+            },
         };
         // Commit the handoff before replying. Losing the reply must not undo it.
         self.authenticated = false;
         self.connection.writeEvent(self.io, &.session_accepted) catch {};
-        return true;
+        return resolved;
     }
 };
 
@@ -34,6 +55,8 @@ pub const Result = enum { disconnected, session_started };
 // All arguments are borrowed. Interrupt and join forwarding before returning.
 pub fn run(
     io: std.Io,
+    allocator: std.mem.Allocator,
+    session_config: Config.SessionConfig,
     connection: *ipc.Connection,
     worker_conn: *ipc.Connection,
     shutdown: *Shutdown,
@@ -65,10 +88,12 @@ pub fn run(
         while (true) {
             defer std.crypto.secureZero(u8, &event_buf);
             const read_result = connection.readEvent(io, &event_buf);
-            const event = read_result catch |err| switch (err) {
+            var event = read_result catch |err| switch (err) {
                 error.OutOfMemory => return err,
                 else => break :client .disconnected,
             };
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
 
             switch (event) {
                 .start_auth, .login_cancel => {
@@ -76,16 +101,25 @@ pub fn run(
                     worker_to_greeter.authenticated = false;
                     worker_to_greeter.mutex.unlock(io);
                 },
-                .start_session => |info| {
-                    const accepted = worker_to_greeter.acceptSession(info) catch |err|
-                        switch (err) {
-                            error.OutOfMemory => return err,
-                            else => break :client .disconnected,
-                        };
-                    if (!accepted) continue;
+                .start_session => |request| {
+                    const resolved = worker_to_greeter.acceptSession(
+                        arena.allocator(),
+                        session_config,
+                        request,
+                    ) catch |err| switch (err) {
+                        error.OutOfMemory => return err,
+                        else => break :client .disconnected,
+                    } orelse continue;
                     shutdown.requestStop(greeter_worker_proc, 5);
                     try shutdown.waitChecked(greeter_worker_proc);
                     if (Shutdown.shutdownRequested()) return error.Shutdown;
+
+                    if (resolved.environment) |environment| {
+                        for (environment) |variable| {
+                            try worker_conn.writeEvent(io, &.{ .set_session_env = variable });
+                        }
+                    }
+                    event = .{ .start_session = .{ .custom = resolved.info } };
                 },
                 else => {},
             }

@@ -23,9 +23,8 @@ try_exec: ?[]const u8 = null,
 no_display: bool = false,
 hidden: bool = false,
 
-pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Entry {
-    return parser.parse(allocator, reader);
-}
+/// Reads a desktop file and uses `path` for `%k` expansion.
+pub const parseFile = parser.parseFile;
 
 pub fn deinit(self: *Entry, allocator: std.mem.Allocator) void {
     allocator.free(self.name);

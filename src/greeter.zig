@@ -6,12 +6,11 @@ pub const ProcessContext = common.ProcessContext;
 pub const Connector = @import("greeter/Connector.zig");
 pub const ipc = @import("ipc");
 
-pub const desktop = @import("greeter/desktop.zig");
+pub const desktop = common.desktop;
 pub const embedded = @import("greeter/embedded.zig");
 pub const users = @import("greeter/users.zig");
 
 test {
-    _ = desktop;
     _ = users;
 }
 

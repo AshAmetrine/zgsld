@@ -6,19 +6,18 @@ const Auth = @import("auth");
 pub const cbor = @import("ipc/cbor.zig");
 pub const StreamConnection = @import("ipc/StreamConnection.zig");
 
-/// Session type chosen by the greeter after authentication succeeds.
+/// Session backend used to launch a resolved session.
 pub const SessionType = enum(u8) {
     command = 0,
     x11 = 1,
 };
 
-/// Payload for `start_session`.
 pub const SessionCommand = struct {
     session_cmd: []const u8,
     source_profile: bool = true,
 };
 
-/// Session launch request sent by the greeter.
+/// Resolved session launch information.
 pub const SessionInfo = struct {
     session_type: SessionType,
     command: SessionCommand,
@@ -31,6 +30,12 @@ pub const SessionInfo = struct {
             return error.InvalidSession;
         }
     }
+};
+
+/// Payload for `start_session`.
+pub const SessionRequest = union(enum) {
+    desktop: []const u8,
+    custom: SessionInfo,
 };
 
 /// Environment variable entry sent by the greeter before `start_session`.
@@ -84,7 +89,7 @@ pub const Event = union(enum) {
     auth_response: AuthResponse,
     auth_result: AuthResult,
     login_cancel: void,
-    start_session: SessionInfo,
+    start_session: SessionRequest,
     set_session_env: SessionEnvVar,
     err: ErrorInfo,
     session_accepted: void,

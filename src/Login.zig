@@ -92,9 +92,16 @@ pub fn nextSession(self: *Login) !?Request {
                 try env.validate();
                 try self.env.put(env.key, env.value);
             },
-            .start_session => |info| {
+            .start_session => |request| {
                 if (!self.authenticated) return error.UnexpectedEvent;
-                info.validate(build_options.x11_support) catch {
+                const session: ?ipc.SessionInfo = switch (request) {
+                    .custom => |info| if (info.validate(build_options.x11_support)) |_|
+                        info
+                    else |_|
+                        null,
+                    .desktop => null,
+                };
+                const info = session orelse {
                     try self.opts.connection.writeEvent(self.io, &.{
                         .err = .{ .code = .invalid_request },
                     });

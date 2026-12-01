@@ -13,7 +13,14 @@ const fields = std.StaticStringMap(EntryField).initComptime(.{
     .{ "Hidden", .hidden },
 });
 
-pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Entry {
+pub fn parseFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !Entry {
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024));
+    defer allocator.free(text);
+    var reader = std.Io.Reader.fixed(text);
+    return parse(allocator, &reader, path);
+}
+
+fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader, path: []const u8) !Entry {
     var entry: Entry = .{ .name = "", .argv = &.{} };
     errdefer entry.deinit(allocator);
     var exec: []const u8 = "";
@@ -72,7 +79,7 @@ pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Entry {
     }
 
     if (entry.name.len == 0) return error.MissingName;
-    entry.argv = try parseExec(allocator, exec, &entry);
+    entry.argv = try parseExec(allocator, exec, &entry, path);
     return entry;
 }
 
@@ -99,6 +106,7 @@ fn parseExec(
     allocator: std.mem.Allocator,
     exec: []const u8,
     entry: *const Entry,
+    path: []const u8,
 ) ![]const []const u8 {
     const separators = " \t";
     var rest = std.mem.trimStart(u8, exec, separators);
@@ -132,8 +140,8 @@ fn parseExec(
                 try appendExecArg(allocator, &argv, icon);
                 continue;
             }
-            const keep_empty = try expandExecArg(allocator, token, entry.name, &has_file_code, &arg);
-            if (!executable and arg.items.len == 0 and !keep_empty) continue;
+            try expandExecArg(allocator, token, entry.name, path, &has_file_code, &arg);
+            if (!executable and arg.items.len == 0) continue;
         }
         if (executable and (arg.items.len == 0 or std.mem.findScalar(u8, arg.items, '=') != null))
             return error.InvalidExec;
@@ -180,16 +188,15 @@ fn parseQuotedArg(
     return error.InvalidExec;
 }
 
-/// Returns whether an empty result should be kept as an argument.
 fn expandExecArg(
     allocator: std.mem.Allocator,
     token: []const u8,
     name: []const u8,
+    path: []const u8,
     has_file_code: *bool,
     arg: *std.ArrayList(u8),
-) !bool {
+) !void {
     const reserved = "\r\n\"'\\><~|&;$*?#()`";
-    var keep_empty = false;
     var rest = token;
     while (std.mem.findAny(u8, rest, reserved ++ "%")) |index| {
         if (rest[index] != '%') return error.InvalidExec;
@@ -199,7 +206,7 @@ fn expandExecArg(
         switch (rest[0]) {
             '%' => try arg.append(allocator, '%'),
             'c' => try arg.appendSlice(allocator, name),
-            'k' => keep_empty = true, // The reader has no desktop file location.
+            'k' => try arg.appendSlice(allocator, path),
             'f', 'F', 'u', 'U' => |code| {
                 if (has_file_code.*) return error.InvalidFieldCode;
                 if ((code == 'F' or code == 'U') and token.len != 2)
@@ -212,7 +219,6 @@ fn expandExecArg(
         rest = rest[1..];
     }
     try arg.appendSlice(allocator, rest);
-    return keep_empty;
 }
 
 fn countEscapes(value: []const u8) !usize {
@@ -315,7 +321,7 @@ test "parses desktop entry fields" {
     ;
 
     var reader = std.Io.Reader.fixed(content);
-    var entry = try Entry.parse(std.testing.allocator, &reader);
+    var entry = try parse(std.testing.allocator, &reader, "/test.desktop");
     defer entry.deinit(std.testing.allocator);
 
     try std.testing.expectEqualStrings("Test Entry", entry.name);

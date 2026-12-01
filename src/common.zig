@@ -4,9 +4,11 @@ pub const Config = @import("common/Config.zig");
 pub const SocketPair = @import("common/SocketPair.zig");
 pub const ProcessContext = @import("common/ProcessContext.zig");
 pub const Worker = @import("common/Worker.zig");
+pub const desktop = @import("common/desktop.zig");
 
 test {
     _ = Config.Vt;
+    _ = desktop;
 }
 
 pub fn setCloseOnExec(fd: std.posix.fd_t) !void {
