@@ -71,5 +71,9 @@ fn runDaemon(init: std.process.Init) !void {
 
 fn convertIniValue(allocator: std.mem.Allocator, comptime T: type, value: []const u8) anyerror!T {
     if (T == Config.Vt) return Config.Vt.parse(value);
-    return zigini.defaultConvert(allocator, T, value);
+    if (T == Config.SessionConfig.Wrapper) {
+        if (std.mem.eql(u8, value, "source_profile")) return .source_profile;
+        return .{ .path = try allocator.dupeSentinel(u8, value, 0) };
+    }
+    return zigini.defaultConvertWithDelegate(allocator, T, value, convertIniValue);
 }

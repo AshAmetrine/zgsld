@@ -77,6 +77,7 @@ fn runWorker(
         .worker_conn = &worker_conn,
         .env_map = environ_map,
         .auth = auth,
+        .session_wrapper = value.session_wrapper,
         .logout_command = value.logout_command,
         .vt = value.vt,
         .greeter_vt = value.greeter_vt,
@@ -94,7 +95,7 @@ fn runWorker(
             .user = settings.username,
             .info = .{
                 .session_type = settings.session_type,
-                .command = .{ .session_cmd = settings.command, .source_profile = true },
+                .command = settings.command,
             },
         }),
     }

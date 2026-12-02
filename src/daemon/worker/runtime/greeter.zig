@@ -18,10 +18,7 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
 
     const session_info: ipc.SessionInfo = .{
         .session_type = settings.session_type,
-        .command = .{
-            .session_cmd = settings.command,
-            .source_profile = false,
-        },
+        .command = settings.command,
     };
     try runtime.runSession(.{
         .info = session_info,

@@ -3,6 +3,7 @@
 //! The concrete field types depend on build options:
 //! - `x11` is `void` when built with `-Dx11=false`.
 
+const std = @import("std");
 const build_options = @import("build_options");
 const builtin = @import("builtin");
 const ipc = @import("ipc");
@@ -45,8 +46,33 @@ pub const SessionConfig = struct {
     /// Directory searched for desktop sessions requiring X11 support.
     x11_dir: []const u8 = share_dir ++ "xsessions",
 
+    /// Use null to launch the session without a wrapper.
+    wrapper: ?Wrapper = .source_profile,
+
     /// Command run as the session user after logout.
     logout_command: ?[:0]const u8 = null,
+
+    pub fn validate(self: SessionConfig) error{ InvalidSessionWrapper, InvalidLogoutCommand }!void {
+        if (self.wrapper) |wrapper| try wrapper.validate();
+        if (self.logout_command) |command| {
+            if (std.mem.findScalar(u8, command, 0) != null) return error.InvalidLogoutCommand;
+        }
+    }
+
+    pub const Wrapper = union(enum) {
+        source_profile,
+        /// Absolute path to an executable that receives the session command as one argument.
+        path: [:0]const u8,
+
+        pub fn validate(self: Wrapper) error{InvalidSessionWrapper}!void {
+            if (self == .path and
+                (!std.Io.Dir.path.isAbsolute(self.path) or
+                    std.mem.findScalar(u8, self.path, 0) != null))
+            {
+                return error.InvalidSessionWrapper;
+            }
+        }
+    };
 };
 
 pub const AutologinConfig = struct {

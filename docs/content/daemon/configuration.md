@@ -23,6 +23,10 @@ switch_vt = true
 # PAM service used for user authentication and session management
 service_name = zgsld
 
+# Leave empty to run session commands directly, with no wrapper.
+# valid values: empty, source_profile, absolute path to a wrapper
+wrapper = source_profile
+
 # Optional command run as the session user after logout
 logout_command =
 
@@ -122,6 +126,19 @@ Example:
 ```ini
 [session]
 service_name = login
+```
+
+#### `wrapper`
+
+Selects the wrapper used to launch user sessions. A custom wrapper receives the session command as its only argument.
+
+- Default: `source_profile`
+- Valid values: empty, `source_profile` or an absolute path to a wrapper
+
+Example:
+```ini
+[session]
+wrapper = /usr/local/bin/zgsld-session-wrapper
 ```
 
 #### `logout_command`

@@ -8,6 +8,7 @@ const Endpoint = @import("../Endpoint.zig");
 const WorkerConfig = @This();
 
 service_name: [:0]const u8,
+session_wrapper: ?Config.SessionConfig.Wrapper = null,
 logout_command: ?[:0]const u8 = null,
 vt: Config.Vt,
 greeter_vt: ?u8 = null,
@@ -48,6 +49,7 @@ pub fn init(
             .greeter => config.greeter.service_name orelse config.session.service_name,
             .user, .autologin => config.session.service_name,
         },
+        .session_wrapper = if (session_class == .greeter) null else config.session.wrapper,
         .vt = config.vt,
         .greeter_vt = greeter_vt,
         .logout_command = if (session_class == .greeter) null else config.session.logout_command,
@@ -70,6 +72,10 @@ pub fn init(
 }
 
 pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
+    if (self.session_wrapper) |wrapper| {
+        if (self.session == .greeter) return error.InvalidStartup;
+        try wrapper.validate();
+    }
     if (self.logout_command) |command| {
         if (std.mem.findScalar(u8, command, 0) != null) return error.InvalidStartup;
         if (self.session == .greeter) return error.InvalidStartup;

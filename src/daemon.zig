@@ -71,6 +71,8 @@ const WorkerExecution = struct {
 };
 
 pub fn run(process: ProcessContext, opts: RunOptions) !void {
+    try opts.config.session.validate();
+
     var exe_path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const exe_path_len = try std.process.executablePath(process.io, &exe_path_buf);
     const exe_path = exe_path_buf[0..exe_path_len];

@@ -23,6 +23,7 @@ io: std.Io,
 worker_conn: *Connection,
 env_map: *const std.process.Environ.Map,
 auth: *Auth,
+session_wrapper: ?Config.SessionConfig.Wrapper,
 logout_command: ?[:0]const u8 = null,
 vt: Vt,
 greeter_vt: ?u8 = null,
@@ -178,8 +179,20 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
         _ = envmap.swapRemove("ZGSLD_WORKER_FD");
     }
     const session_environ = try envmap.createPosixBlock(allocator, .{});
+    const argv: [3:null]?[*:0]const u8 = argv: {
+        const prefix = if (self.session_wrapper) |wrapper| switch (wrapper) {
+            .source_profile => "[ -f /etc/profile ] && . /etc/profile; " ++
+                "[ -f \"$HOME/.profile\" ] && . \"$HOME/.profile\"; exec",
+            .path => |path| {
+                const command = try allocator.dupeSentinel(u8, opts.info.command, 0);
+                break :argv .{ path.ptr, command.ptr, null };
+            },
+        } else "exec";
+        const shell_cmd = try std.mem.joinZ(allocator, " ", &.{ prefix, opts.info.command });
+        break :argv .{ "/bin/sh", "-c", shell_cmd.ptr };
+    };
     var child = try self.runSessionCommand(.{
-        .cmd = opts.info.command,
+        .argv = &argv,
         .environ = session_environ.slice,
         .user_info = user_info,
         .groups = groups,
@@ -239,7 +252,7 @@ fn runLogoutCommand(
 }
 
 const SessionCommandOpts = struct {
-    cmd: ipc.SessionCommand,
+    argv: [:null]const ?[*:0]const u8,
     user_info: UserInfo,
     groups: []const std.posix.gid_t,
     home_dir: [:0]const u8,
@@ -250,21 +263,6 @@ const SessionCommandOpts = struct {
 };
 
 fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.process.Child {
-    const prefix = if (opts.cmd.source_profile)
-        "[ -f /etc/profile ] && . /etc/profile; [ -f $HOME/.profile ] && . $HOME/.profile; exec "
-    else
-        "exec ";
-
-    const shell_cmd = try std.mem.concatWithSentinel(
-        self.allocator,
-        u8,
-        &.{ prefix, opts.cmd.session_cmd },
-        0,
-    );
-    defer self.allocator.free(shell_cmd);
-
-    const wrapper = [_:null]?[*:0]const u8{ "/bin/sh", "-c", shell_cmd.ptr };
-
     return try self.worker_conn.fork(.terminate, .process) orelse {
         tty.redirectStdioToTty(opts.tty_file.handle, opts.stderr) catch std.c._exit(1);
         if (opts.tty_file.handle > 2) _ = std.c.close(opts.tty_file.handle);
@@ -278,7 +276,7 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
         }
         utils.dropPrivileges(opts.user_info, opts.groups) catch std.c._exit(1);
         if (std.c.chdir(opts.home_dir) != 0) std.c._exit(1);
-        _ = std.c.execve("/bin/sh", &wrapper, opts.environ.ptr);
+        _ = std.c.execve(opts.argv[0].?, opts.argv.ptr, opts.environ.ptr);
         std.c._exit(1);
     };
 }

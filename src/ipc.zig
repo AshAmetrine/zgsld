@@ -12,19 +12,14 @@ pub const SessionType = enum(u8) {
     x11 = 1,
 };
 
-pub const SessionCommand = struct {
-    session_cmd: []const u8,
-    source_profile: bool = true,
-};
-
 /// Resolved session launch information.
 pub const SessionInfo = struct {
     session_type: SessionType,
-    command: SessionCommand,
+    command: []const u8,
 
     pub fn validate(self: SessionInfo, x11_supported: bool) error{InvalidSession}!void {
-        if (self.command.session_cmd.len == 0 or
-            std.mem.findScalar(u8, self.command.session_cmd, 0) != null or
+        if (self.command.len == 0 or
+            std.mem.findScalar(u8, self.command, 0) != null or
             (self.session_type == .x11 and !x11_supported))
         {
             return error.InvalidSession;

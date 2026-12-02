@@ -74,7 +74,7 @@ fn resolveDesktop(
         return .{
             .info = .{
                 .session_type = directory.session_type,
-                .command = .{ .session_cmd = command },
+                .command = command,
             },
             .environment = .{
                 .{ .key = "XDG_SESSION_TYPE", .value = switch (directory.session_type) {
