@@ -12,7 +12,7 @@ opts: Options,
 conversation: IpcConversation,
 env: std.process.Environ.Map,
 authenticated: bool = false,
-event_buf: [4096]u8 = undefined,
+event_buf: [ipc.cbor.max_event_bytes]u8 align(@alignOf([]const u8)) = undefined,
 
 pub const Options = struct {
     connection: *ipc.Connection,
@@ -53,12 +53,14 @@ pub fn nextSession(self: *Login) !?Request {
     errdefer self.endAttempt();
     while (true) {
         std.crypto.secureZero(u8, &self.event_buf);
-        const event = self.opts.connection.readEvent(self.io, &self.event_buf) catch |err|
+        var fba = std.heap.FixedBufferAllocator.init(&self.event_buf);
+        const event = self.opts.connection.readEvent(self.io, fba.allocator()) catch |err|
             switch (err) {
                 error.EndOfStream => {
                     self.endAttempt();
                     return null;
                 },
+                error.OutOfMemory => return error.BufferTooSmall,
                 else => return err,
             };
         switch (event) {

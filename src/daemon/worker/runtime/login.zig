@@ -31,7 +31,14 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     var request = try login.nextSession() orelse return;
     defer request.env.deinit();
     if (signals.shutdownRequested()) return;
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator);
+    defer arena.deinit();
+    const argv = try runtime.wrapArgv(arena.allocator(), request.info.argv);
     login.conversation.connection = null;
     connection.interface.close(runtime.io);
-    try runtime.runSession(.{ .info = request.info, .env_map = &request.env });
+    try runtime.runSession(.{
+        .session_type = request.info.session_type,
+        .argv = argv,
+        .env_map = &request.env,
+    });
 }

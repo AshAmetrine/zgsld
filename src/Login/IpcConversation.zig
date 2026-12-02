@@ -22,7 +22,12 @@ fn prompt(ctx: *anyopaque, request: Auth.Conversation.Prompt, response_buf: []u8
 fn requestResponse(self: *IpcConversation, request: Auth.Conversation.Prompt, buf: []u8) ![]const u8 {
     const connection = self.connection orelse return error.PromptNotExpected;
     try connection.writeEvent(self.io, &.{ .auth_prompt = request });
-    const event = try connection.readEvent(self.io, buf);
+    errdefer std.crypto.secureZero(u8, buf);
+    var fba = std.heap.FixedBufferAllocator.init(buf);
+    const event = connection.readEvent(self.io, fba.allocator()) catch |err| switch (err) {
+        error.OutOfMemory => return error.BufferTooSmall,
+        else => return err,
+    };
     return switch (event) {
         .auth_response => |response| blk: {
             if (response.len > buf.len) return error.BufferTooSmall;

@@ -15,14 +15,17 @@ pub const SessionType = enum(u8) {
 /// Resolved session launch information.
 pub const SessionInfo = struct {
     session_type: SessionType,
-    command: []const u8,
+    argv: []const []const u8,
 
     pub fn validate(self: SessionInfo, x11_supported: bool) error{InvalidSession}!void {
-        if (self.command.len == 0 or
-            std.mem.findScalar(u8, self.command, 0) != null or
+        // The profile wrapper's exec can interpret a leading '-' in argv[0] as an option.
+        if (self.argv.len == 0 or self.argv[0].len == 0 or self.argv[0][0] == '-' or
             (self.session_type == .x11 and !x11_supported))
         {
             return error.InvalidSession;
+        }
+        for (self.argv) |arg| {
+            if (std.mem.findScalar(u8, arg, 0) != null) return error.InvalidSession;
         }
     }
 };
@@ -95,20 +98,21 @@ pub const Codec = struct {
     vtable: *const VTable,
 
     pub const VTable = struct {
-        readEvent: *const fn (*Codec, *std.Io.Reader, *std.Io.Writer, []u8) anyerror!Event,
+        readEvent: *const fn (*Codec, *std.Io.Reader, *std.Io.Writer, std.mem.Allocator) anyerror!Event,
         writeEvent: *const fn (*Codec, *std.Io.Writer, *const Event) anyerror!void,
     };
 
-    /// Reads an event. Returned data may borrow event_buf or codec-owned storage,
-    /// but must not borrow the stream buffers. The codec may send protocol replies.
-    /// Any replies must be flushed before reading more data or returning an event.
+    /// Reads an event.
+    /// The codec must flush replies before reading more data or returning.
+    /// Use an arena or fixed-buffer allocator.
+    /// Wipe credentials and release event memory after use or on error.
     pub fn readEvent(
         self: *Codec,
         reader: *std.Io.Reader,
         writer: *std.Io.Writer,
-        event_buf: []u8,
+        allocator: std.mem.Allocator,
     ) !Event {
-        return self.vtable.readEvent(self, reader, writer, event_buf);
+        return self.vtable.readEvent(self, reader, writer, allocator);
     }
 
     pub fn writeEvent(self: *Codec, writer: *std.Io.Writer, event: *const Event) !void {
@@ -130,16 +134,18 @@ pub const Connection = struct {
     closed: bool = false,
 
     pub const VTable = struct {
-        readEvent: *const fn (*Connection, std.Io, []u8) anyerror!Event,
+        readEvent: *const fn (*Connection, std.Io, std.mem.Allocator) anyerror!Event,
         writeEvent: *const fn (*Connection, std.Io, *const Event) anyerror!void,
         interrupt: *const fn (*Connection, std.Io) void,
         close: *const fn (*Connection, std.Io) void,
     };
 
-    /// Returned data remains valid until the next read or close.
-    /// Implementations must erase credential storage when it is no longer needed.
-    pub fn readEvent(self: *Connection, io: std.Io, event_buf: []u8) !Event {
-        return self.vtable.readEvent(self, io, event_buf);
+    /// Reads an event.
+    /// Returned data can become invalid on the next read or close.
+    /// Use an arena or fixed-buffer allocator.
+    /// Wipe credentials and release event memory after use or on error.
+    pub fn readEvent(self: *Connection, io: std.Io, allocator: std.mem.Allocator) !Event {
+        return self.vtable.readEvent(self, io, allocator);
     }
 
     /// Sends a complete event, including flushing any buffered output.

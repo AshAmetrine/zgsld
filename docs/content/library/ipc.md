@@ -49,9 +49,9 @@ fn readEvent(
     _: *ipc.Codec,
     reader: *std.Io.Reader,
     writer: *std.Io.Writer,
-    event_buf: []u8,
+    allocator: std.mem.Allocator,
 ) !ipc.Event {
-    return ipc.cbor.interface.readEvent(reader, writer, event_buf);
+    return ipc.cbor.interface.readEvent(reader, writer, allocator);
 }
 
 fn writeEvent(

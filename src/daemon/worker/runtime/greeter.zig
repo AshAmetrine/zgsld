@@ -1,4 +1,4 @@
-const ipc = @import("ipc");
+const std = @import("std");
 const Runtime = @import("Runtime.zig");
 const WorkerConfig = @import("../WorkerConfig.zig");
 
@@ -16,12 +16,12 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
         runtime.auth.end();
     }
 
-    const session_info: ipc.SessionInfo = .{
-        .session_type = settings.session_type,
-        .command = settings.command,
-    };
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator);
+    defer arena.deinit();
+    const argv = try runtime.shellArgv(arena.allocator(), settings.command);
     try runtime.runSession(.{
-        .info = session_info,
+        .session_type = settings.session_type,
+        .argv = &argv,
         .class = .greeter,
         .launch = worker_config.takeGreeterLaunch(),
     });

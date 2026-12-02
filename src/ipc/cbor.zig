@@ -11,17 +11,16 @@ pub var interface: ipc.Codec = .{
     .vtable = &.{ .readEvent = readEvent, .writeEvent = writeEvent },
 };
 
-/// Returned strings borrow from event_buf until it is reused.
+/// Returned data uses the caller's allocator.
 pub fn readEvent(
     _: *ipc.Codec,
     reader: *std.Io.Reader,
     _: *std.Io.Writer,
-    event_buf: []u8,
+    allocator: std.mem.Allocator,
 ) !ipc.Event {
     // readAlloc grows its buffer geometrically and reserves an extra byte.
     var encoded: [std.ArrayList(u8).growCapacity(max_event_bytes + 1)]u8 = undefined;
     defer std.crypto.secureZero(u8, &encoded);
-    errdefer std.crypto.secureZero(u8, event_buf);
     var encoded_allocator = std.heap.FixedBufferAllocator.init(&encoded);
     const item = cbor.DataItem.readAlloc(reader, encoded_allocator.allocator()) catch |err|
         switch (err) {
@@ -29,15 +28,11 @@ pub fn readEvent(
             else => return err,
         };
     if (item.data.len > max_event_bytes) return error.BufferTooSmall;
-    var allocator = std.heap.FixedBufferAllocator.init(event_buf);
-    const event = cbor.parse(ipc.Event, item, .{
-        .allocator = allocator.allocator(),
+    const event = try cbor.parse(ipc.Event, item, .{
+        .allocator = allocator,
         .duplicate_field_behavior = .Error,
         .ignore_unknown_fields = false,
-    }) catch |err| switch (err) {
-        error.OutOfMemory => return error.BufferTooSmall,
-        else => return err,
-    };
+    });
     try validate(&event);
     return event;
 }

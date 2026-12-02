@@ -101,8 +101,11 @@ fn openAuthSession(
     return session;
 }
 
+const Argv = [*:null]const ?[*:0]const u8;
+
 pub const SessionOptions = struct {
-    info: ipc.SessionInfo,
+    session_type: ipc.SessionType,
+    argv: Argv,
     class: SessionClass = .user,
     env_map: ?*const std.process.Environ.Map = null,
     /// Environment strings are borrowed; file handles are consumed on entry.
@@ -112,10 +115,10 @@ pub const SessionOptions = struct {
 pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     var inherited_files = opts.launch.inherit_files;
     defer std.Io.File.closeMany(self.io, inherited_files);
-    if (!build_options.x11_support and opts.info.session_type == .x11) {
+    if (!build_options.x11_support and opts.session_type == .x11) {
         return error.X11UnsupportedBuild;
     }
-    const vt = self.resolveSessionVt(opts.info.session_type);
+    const vt = self.resolveSessionVt(opts.session_type);
     const tty_file = try vt.openSessionTty(self.io);
     defer if (tty_file.handle > 2) tty_file.close(self.io);
 
@@ -139,7 +142,7 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     tty_file.writeStreamingAll(self.io, "\x1b[2J\x1b[H") catch {};
 
     var xserver: if (build_options.x11_support) ?XServer else void =
-        if (build_options.x11_support and opts.info.session_type == .x11)
+        if (build_options.x11_support and opts.session_type == .x11)
             try XServer.spawn(self.allocator, .{
                 .io = self.io,
                 .worker_conn = self.worker_conn,
@@ -179,20 +182,10 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
         _ = envmap.swapRemove("ZGSLD_WORKER_FD");
     }
     const session_environ = try envmap.createPosixBlock(allocator, .{});
-    const argv: [3:null]?[*:0]const u8 = argv: {
-        const prefix = if (self.session_wrapper) |wrapper| switch (wrapper) {
-            .source_profile => "[ -f /etc/profile ] && . /etc/profile; " ++
-                "[ -f \"$HOME/.profile\" ] && . \"$HOME/.profile\"; exec",
-            .path => |path| {
-                const command = try allocator.dupeSentinel(u8, opts.info.command, 0);
-                break :argv .{ path.ptr, command.ptr, null };
-            },
-        } else "exec";
-        const shell_cmd = try std.mem.joinZ(allocator, " ", &.{ prefix, opts.info.command });
-        break :argv .{ "/bin/sh", "-c", shell_cmd.ptr };
-    };
+    const environ: std.process.Environ = .{ .block = session_environ };
     var child = try self.runSessionCommand(.{
-        .argv = &argv,
+        .argv = opts.argv,
+        .path = environ.getPosix("PATH") orelse "/usr/bin:/bin",
         .environ = session_environ.slice,
         .user_info = user_info,
         .groups = groups,
@@ -224,6 +217,45 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     };
 }
 
+const source_profiles = "[ -f /etc/profile ] && . /etc/profile; " ++
+    "[ -f \"$HOME/.profile\" ] && . \"$HOME/.profile\"; ";
+
+pub fn wrapArgv(
+    self: *const Runtime,
+    arena: std.mem.Allocator,
+    argv: []const []const u8,
+) !Argv {
+    const prefix: []const ?[*:0]const u8 = if (self.session_wrapper) |wrapper| switch (wrapper) {
+        .path => |path| &.{path.ptr},
+        .source_profile => &.{
+            "/bin/sh",
+            "-c",
+            "load_profiles() { " ++ source_profiles ++ ":; }; load_profiles; exec \"$@\"",
+            "/bin/sh",
+        },
+    } else &.{};
+    const result = try arena.allocSentinel(?[*:0]const u8, prefix.len + argv.len, null);
+    @memcpy(result[0..prefix.len], prefix);
+    for (argv, result[prefix.len..]) |arg, *ptr| ptr.* = try arena.dupeSentinel(u8, arg, 0);
+    return result.ptr;
+}
+
+pub fn shellArgv(
+    self: *const Runtime,
+    arena: std.mem.Allocator,
+    command: []const u8,
+) ![4:null]?[*:0]const u8 {
+    // Keep profile variables in scope when the shell evaluates the command.
+    const path: ?[:0]const u8, const prefix: []const u8 =
+        if (self.session_wrapper) |wrapper| switch (wrapper) {
+            .path => |path| .{ path, "exec " },
+            .source_profile => .{ null, source_profiles ++ "exec " },
+        } else .{ null, "exec " };
+    const script = try std.mem.concatWithSentinel(arena, u8, &.{ prefix, command }, 0);
+    if (path) |wrapper| return .{ wrapper.ptr, "/bin/sh", "-c", script.ptr };
+    return .{ "/bin/sh", "-c", script.ptr, null };
+}
+
 fn runLogoutCommand(
     self: *const Runtime,
     command: [:0]const u8,
@@ -252,7 +284,8 @@ fn runLogoutCommand(
 }
 
 const SessionCommandOpts = struct {
-    argv: [:null]const ?[*:0]const u8,
+    argv: Argv,
+    path: []const u8,
     user_info: UserInfo,
     groups: []const std.posix.gid_t,
     home_dir: [:0]const u8,
@@ -276,7 +309,32 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
         }
         utils.dropPrivileges(opts.user_info, opts.groups) catch std.c._exit(1);
         if (std.c.chdir(opts.home_dir) != 0) std.c._exit(1);
-        _ = std.c.execve(opts.argv[0].?, opts.argv.ptr, opts.environ.ptr);
-        std.c._exit(1);
+        execSession(opts.argv, opts.environ, opts.path);
     };
+}
+
+fn execSession(
+    argv: Argv,
+    environ: [:null]const ?[*:0]const u8,
+    path: []const u8,
+) noreturn {
+    const executable = std.mem.span(argv[0].?);
+    if (std.mem.findScalar(u8, executable, '/') != null) {
+        _ = std.c.execve(executable.ptr, argv, environ.ptr);
+        std.c._exit(1);
+    }
+    var buffer: [std.posix.PATH_MAX]u8 = undefined;
+    var dirs = std.mem.splitScalar(u8, path, ':');
+    while (dirs.next()) |dir| {
+        const candidate = if (dir.len == 0)
+            executable
+        else
+            std.mem.printSentinel(&buffer, "{s}/{s}", .{ dir, executable }, 0) catch continue;
+        const rc = std.c.execve(candidate.ptr, argv, environ.ptr);
+        switch (std.c.errno(rc)) {
+            .NOENT, .NOTDIR, .ACCES, .NAMETOOLONG => {},
+            else => break,
+        }
+    }
+    std.c._exit(1);
 }

@@ -5,11 +5,12 @@ const Runtime = @import("Runtime.zig");
 pub const RunOpts = struct {
     service_name: [:0]const u8,
     user: [:0]const u8,
-    info: ipc.SessionInfo,
+    session_type: ipc.SessionType,
+    command: []const u8,
 };
 
 pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
-    const session_vt = runtime.resolveSessionVt(opts.info.session_type);
+    const session_vt = runtime.resolveSessionVt(opts.session_type);
     try runtime.beginAuth(.{
         .username = opts.user,
         .service_name = opts.service_name,
@@ -27,8 +28,15 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
 
     var session_envmap = std.process.Environ.Map.init(runtime.allocator);
     defer session_envmap.deinit();
-    if (opts.info.session_type == .x11) {
+    if (opts.session_type == .x11) {
         try session_envmap.put("XDG_SESSION_TYPE", "x11");
     }
-    try runtime.runSession(.{ .info = opts.info, .env_map = &session_envmap });
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator);
+    defer arena.deinit();
+    const argv = try runtime.shellArgv(arena.allocator(), opts.command);
+    try runtime.runSession(.{
+        .session_type = opts.session_type,
+        .argv = &argv,
+        .env_map = &session_envmap,
+    });
 }

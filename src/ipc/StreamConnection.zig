@@ -28,15 +28,13 @@ pub const Options = struct {
     callbacks: Callbacks,
 };
 
-/// Borrows streams, writable buffers, and codec until close. Initialize at a stable
-/// address before use. Callbacks release the transport; the caller owns codec state.
+/// Borrows the reader, writer, and codec until close.
 pub fn init(transport: ipc.Transport, opts: Options) StreamConnection {
     return .{ .transport = transport, .codec = opts.codec, .callbacks = opts.callbacks };
 }
 
-/// Takes ownership of a connected socket; no socket pair is required.
-/// Borrows separate writable buffers and the codec until close. Initialize in
-/// place, and finish all old I/O and interruption callbacks before reinitializing.
+/// Takes ownership of file and borrows the buffers and codec until close.
+/// Keep self at a stable address until close.
 pub fn initSocket(
     self: *StreamConnection,
     io: std.Io,
@@ -69,10 +67,10 @@ fn closeSocket(self: *StreamConnection, io: std.Io) void {
     self.socket.file.close(io);
 }
 
-fn readEvent(interface: *ipc.Connection, io: std.Io, event_buf: []u8) !ipc.Event {
+fn readEvent(interface: *ipc.Connection, io: std.Io, allocator: std.mem.Allocator) !ipc.Event {
     const self: *StreamConnection = @fieldParentPtr("interface", interface);
     defer {
-        // Keep unread events while erasing consumed input and stale buffer contents.
+        // Preserve unread input for the next event.
         const reader = self.transport.reader;
         std.crypto.secureZero(u8, reader.buffer[0..reader.seek]);
         std.crypto.secureZero(u8, reader.buffer[reader.end..]);
@@ -80,7 +78,7 @@ fn readEvent(interface: *ipc.Connection, io: std.Io, event_buf: []u8) !ipc.Event
     var replies = ReplyWriter{ .connection = self, .io = io };
     defer replies.unlock();
     errdefer replies.discard();
-    const event = try self.codec.readEvent(self.transport.reader, &replies.writer, event_buf);
+    const event = try self.codec.readEvent(self.transport.reader, &replies.writer, allocator);
     try replies.writer.flush();
     return event;
 }
@@ -90,7 +88,6 @@ fn writeEvent(interface: *ipc.Connection, io: std.Io, event: *const ipc.Event) !
     self.write_mutex.lockUncancelable(io);
     defer self.write_mutex.unlock(io);
     const writer = self.transport.writer;
-    // A successful flush may retain output, as Writer.Allocating does.
     defer std.crypto.secureZero(u8, writer.buffer[writer.end..]);
     errdefer writer.end = 0;
     try self.codec.writeEvent(writer, event);
@@ -109,8 +106,7 @@ fn close(interface: *ipc.Connection, io: std.Io) void {
     self.callbacks.close(self, io);
 }
 
-// A codec may write replies while reading. Lock only from the first output byte
-// through its flush, so a blocked read never prevents unrelated outgoing events.
+// Acquire the write lock on the first reply write and release it after flushing.
 const ReplyWriter = struct {
     writer: std.Io.Writer = .{
         .vtable = &.{ .drain = drain, .flush = flush },
@@ -130,7 +126,8 @@ const ReplyWriter = struct {
 
     fn discard(self: *ReplyWriter) void {
         if (!self.locked) return;
-        // Deferred unlock wipes discarded bytes before releasing the mutex.
+        // Drop pending output so unlock wipes it before another writer can use
+        // the buffer.
         self.connection.transport.writer.end = 0;
     }
 

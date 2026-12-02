@@ -32,9 +32,23 @@ pub fn resolve(
             });
         }
     }
-    try ipc.cbor.interface.writeEvent(&discarding.writer, &.{
+    var encoded_buf: [ipc.cbor.max_event_bytes]u8 = undefined;
+    defer std.crypto.secureZero(u8, &encoded_buf);
+    var encoded: std.Io.Writer = .fixed(&encoded_buf);
+    try ipc.cbor.interface.writeEvent(&encoded, &.{
         .start_session = .{ .custom = session.info },
     });
+
+    // Ensure the request fits in the buffer.
+    var decoded: [ipc.cbor.max_event_bytes]u8 align(@alignOf([]const u8)) = undefined;
+    defer std.crypto.secureZero(u8, &decoded);
+    var fba = std.heap.FixedBufferAllocator.init(&decoded);
+    var reader: std.Io.Reader = .fixed(encoded.buffered());
+    _ = ipc.cbor.interface.readEvent(&reader, &discarding.writer, fba.allocator()) catch |err|
+        switch (err) {
+            error.OutOfMemory => return error.BufferTooSmall,
+            else => return err,
+        };
     return session;
 }
 
@@ -70,11 +84,10 @@ fn resolveDesktop(
             error.FileNotFound => continue,
             else => return err,
         };
-        const command = try shellCommand(arena, entry.argv);
         return .{
             .info = .{
                 .session_type = directory.session_type,
-                .command = command,
+                .argv = entry.argv,
             },
             .environment = .{
                 .{ .key = "XDG_SESSION_TYPE", .value = switch (directory.session_type) {
@@ -90,23 +103,4 @@ fn resolveDesktop(
         };
     }
     return error.SessionNotFound;
-}
-
-fn shellCommand(arena: std.mem.Allocator, argv: []const []const u8) ![]const u8 {
-    // The launcher prefixes the command with the shell's exec builtin.
-    if (argv[0][0] == '-') return error.InvalidSession;
-
-    var command: std.ArrayList(u8) = .empty;
-    for (argv, 0..) |arg, index| {
-        if (index != 0) try command.append(arena, ' ');
-        try command.append(arena, '\'');
-        var parts = std.mem.splitScalar(u8, arg, '\'');
-        try command.appendSlice(arena, parts.first());
-        while (parts.next()) |part| {
-            try command.appendSlice(arena, "'\\''");
-            try command.appendSlice(arena, part);
-        }
-        try command.append(arena, '\'');
-    }
-    return command.toOwnedSlice(arena);
 }

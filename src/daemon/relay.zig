@@ -4,8 +4,6 @@ const Shutdown = @import("Shutdown.zig");
 const Config = @import("common").Config;
 const session = @import("session.zig");
 
-const event_buf_size = 4096;
-
 const ForwardIpcCtx = struct {
     io: std.Io,
     src: *ipc.Connection,
@@ -84,14 +82,12 @@ pub fn run(
             worker_to_greeter_thread.join();
         }
 
-        var event_buf: [event_buf_size]u8 = undefined;
+        var event_buf: [ipc.cbor.max_event_bytes]u8 align(@alignOf([]const u8)) = undefined;
         while (true) {
             defer std.crypto.secureZero(u8, &event_buf);
-            const read_result = connection.readEvent(io, &event_buf);
-            var event = read_result catch |err| switch (err) {
-                error.OutOfMemory => return err,
-                else => break :client .disconnected,
-            };
+            var fba = std.heap.FixedBufferAllocator.init(&event_buf);
+            var event = connection.readEvent(io, fba.allocator()) catch
+                break :client .disconnected;
             var arena = std.heap.ArenaAllocator.init(allocator);
             defer arena.deinit();
 
@@ -157,16 +153,18 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
         ctx.src.interrupt(ctx.io);
         ctx.connection.interrupt(ctx.io);
     }
-    var event_buf: [event_buf_size]u8 = undefined;
+    var event_buf: [ipc.cbor.max_event_bytes]u8 align(@alignOf([]const u8)) = undefined;
     while (true) {
         defer std.crypto.secureZero(u8, &event_buf);
-        const event = ctx.src.readEvent(ctx.io, &event_buf) catch |err| {
+        var fba = std.heap.FixedBufferAllocator.init(&event_buf);
+        const event = ctx.src.readEvent(ctx.io, fba.allocator()) catch |err| {
             ctx.mutex.lockUncancelable(ctx.io);
             defer ctx.mutex.unlock(ctx.io);
-            if (!ctx.stopping) ctx.failure = .{ .worker = if (err == error.EndOfStream)
-                error.WorkerError
-            else
-                err };
+            if (!ctx.stopping) ctx.failure = .{ .worker = switch (err) {
+                error.EndOfStream => error.WorkerError,
+                error.OutOfMemory => error.BufferTooSmall,
+                else => err,
+            } };
             return;
         };
 

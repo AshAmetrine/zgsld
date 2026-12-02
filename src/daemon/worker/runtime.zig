@@ -93,10 +93,8 @@ fn runWorker(
         .autologin => |settings| try autologin.run(&runtime, .{
             .service_name = service_name,
             .user = settings.username,
-            .info = .{
-                .session_type = settings.session_type,
-                .command = settings.command,
-            },
+            .session_type = settings.session_type,
+            .command = settings.command,
         }),
     }
 }

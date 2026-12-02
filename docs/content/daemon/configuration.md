@@ -130,7 +130,7 @@ service_name = login
 
 #### `wrapper`
 
-Selects the wrapper used to launch user sessions. A custom wrapper receives the session command as its only argument.
+Selects the wrapper used to launch user sessions. A custom wrapper receives the session executable as its first argument, followed by its arguments.
 
 - Default: `source_profile`
 - Valid values: empty, `source_profile` or an absolute path to a wrapper

@@ -61,7 +61,7 @@ pub const SessionConfig = struct {
 
     pub const Wrapper = union(enum) {
         source_profile,
-        /// Absolute path to an executable that receives the session command as one argument.
+        /// Absolute path to a wrapper executable. The wrapper receives the session argv.
         path: [:0]const u8,
 
         pub fn validate(self: Wrapper) error{InvalidSessionWrapper}!void {
