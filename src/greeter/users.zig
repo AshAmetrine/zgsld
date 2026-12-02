@@ -34,30 +34,49 @@ pub const UserList = struct {
     }
 };
 
-pub fn getUsers(
+pub const UserLookup = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
-    env_map: *std.process.Environ.Map,
-    opts: passwd.Options,
-) !UserList {
-    var service = AccountService.init(allocator, io, env_map) catch |err| {
-        return switch (err) {
-            error.OutOfMemory, error.Canceled => err,
-            else => passwd.getUsers(allocator, io, opts),
+    account_service: ?AccountService = null,
+
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, env_map: *std.process.Environ.Map) !UserLookup {
+        return .{
+            .allocator = allocator,
+            .io = io,
+            .account_service = AccountService.init(allocator, io, env_map) catch |err| switch (err) {
+                error.OutOfMemory, error.Canceled => return err,
+                else => null,
+            },
         };
-    };
-    defer service.deinit();
+    }
 
-    return service.getUsers(allocator) catch |err| switch (err) {
-        error.OutOfMemory, error.Canceled => err,
-        else => passwd.getUsers(allocator, io, opts),
-    };
-}
+    pub fn deinit(self: *UserLookup) void {
+        if (self.account_service) |*service| service.deinit();
+        self.* = undefined;
+    }
 
-pub fn getUser(allocator: std.mem.Allocator, io: std.Io, username: [:0]const u8) !?OwnedUser {
-    // TODO: Look up the user through AccountService, then fall back.
-    return passwd.getUser(allocator, io, username);
-}
+    pub fn getUsers(self: *UserLookup, opts: passwd.Options) !UserList {
+        if (self.account_service) |*service| blk: {
+            return service.getUsers(self.allocator) catch |err| switch (err) {
+                error.OutOfMemory, error.Canceled => err,
+                else => break :blk,
+            };
+        }
+
+        return passwd.getUsers(self.allocator, self.io, opts);
+    }
+
+    pub fn getUser(self: *UserLookup, username: [:0]const u8) !?OwnedUser {
+        if (self.account_service) |*service| blk: {
+            return service.getUser(self.allocator, username) catch |err| switch (err) {
+                error.OutOfMemory, error.Canceled => err,
+                else => break :blk,
+            };
+        }
+
+        return passwd.getUser(self.allocator, self.io, username);
+    }
+};
 
 test {
     _ = passwd;

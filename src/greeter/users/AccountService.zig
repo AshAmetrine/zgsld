@@ -1,12 +1,14 @@
 const std = @import("std");
 const goose = @import("goose");
 const User = @import("../users.zig").User;
+const OwnedUser = @import("../users.zig").OwnedUser;
 const UserList = @import("../users.zig").UserList;
 const GStr = goose.core.value.GStr;
 const GPath = goose.core.value.GPath;
 const GVariant = goose.core.value.GVariant;
 const GVariantTag = goose.core.value.GVariantTag;
 const Properties = std.StringHashMap(GVariant);
+const bus_name = "org.freedesktop.Accounts";
 
 const AccountService = @This();
 
@@ -26,6 +28,25 @@ pub fn deinit(self: *AccountService) void {
     self.* = undefined;
 }
 
+pub fn getUser(self: *AccountService, allocator: std.mem.Allocator, username: [:0]const u8) !OwnedUser {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    errdefer arena.deinit();
+    const user = try self.getUserLeaky(arena.allocator(), username);
+    return .{ .arena = arena, .user = user };
+}
+
+pub fn getUserLeaky(self: *AccountService, allocator: std.mem.Allocator, username: [:0]const u8) !User {
+    var result = try self.accountsProxy().call("FindUserByName", .{GStr.new(username)});
+    defer result.deinit();
+    const path = try result.expect(GPath);
+
+    var properties_result = try self.userProperties(path);
+    defer properties_result.deinit();
+    var decoder = properties_result.reader();
+    const properties = try decoder.decodeAlloc(Properties);
+    return userFromProperties(allocator, properties);
+}
+
 pub fn getUsers(self: *AccountService, allocator: std.mem.Allocator) !UserList {
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
@@ -37,28 +58,13 @@ pub fn getUsers(self: *AccountService, allocator: std.mem.Allocator) !UserList {
 }
 
 pub fn getUsersLeaky(self: *AccountService, allocator: std.mem.Allocator) ![]User {
-    const p = goose.proxy.Proxy.init(
-        &self.conn,
-        "org.freedesktop.Accounts",
-        "/org/freedesktop/Accounts",
-        "org.freedesktop.Accounts",
-    );
-    var result = try p.call("ListCachedUsers", .{});
+    var result = try self.accountsProxy().call("ListCachedUsers", .{});
     defer result.deinit();
     const paths = try result.expect([]GPath);
     var users: std.ArrayList(User) = .empty;
 
     for (paths) |path| {
-        const properties_proxy = goose.proxy.Proxy.init(
-            &self.conn,
-            "org.freedesktop.Accounts",
-            path.s,
-            "org.freedesktop.DBus.Properties",
-        );
-        var properties_result = try properties_proxy.call(
-            "GetAll",
-            .{GStr.new("org.freedesktop.Accounts.User")},
-        );
+        var properties_result = try self.userProperties(path);
         defer properties_result.deinit();
         var decoder = properties_result.reader();
         const properties = try decoder.decodeAlloc(Properties);
@@ -69,6 +75,20 @@ pub fn getUsersLeaky(self: *AccountService, allocator: std.mem.Allocator) ![]Use
         try users.append(allocator, try userFromProperties(allocator, properties));
     }
     return users.items;
+}
+
+fn accountsProxy(self: *AccountService) goose.proxy.Proxy {
+    return .init(&self.conn, bus_name, "/org/freedesktop/Accounts", bus_name);
+}
+
+fn userProperties(self: *AccountService, path: GPath) !goose.proxy.MethodResult {
+    const proxy = goose.proxy.Proxy.init(
+        &self.conn,
+        bus_name,
+        path.s,
+        "org.freedesktop.DBus.Properties",
+    );
+    return proxy.call("GetAll", .{GStr.new("org.freedesktop.Accounts.User")});
 }
 
 fn userFromProperties(allocator: std.mem.Allocator, properties: Properties) !User {

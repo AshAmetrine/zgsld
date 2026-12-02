@@ -45,7 +45,7 @@ pub fn getUser(allocator: std.mem.Allocator, io: std.Io, username: [:0]const u8)
 pub fn getUserLeaky(allocator: std.mem.Allocator, io: std.Io, username: [:0]const u8) !?User {
     while (true) {
         std.c._errno().* = 0;
-        if (std.c.getpwnam(username.ptr)) |pwd| return userFromPwd(io, allocator, pwd);
+        if (std.c.getpwnam(username.ptr)) |pwd| return try userFromPwd(io, allocator, pwd);
 
         switch (std.c.errno(@as(c_int, -1))) {
             .SUCCESS => return null,
