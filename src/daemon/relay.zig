@@ -15,8 +15,7 @@ const ForwardIpcCtx = struct {
 
     fn acceptSession(
         self: *ForwardIpcCtx,
-        arena: std.mem.Allocator,
-        config: Config.SessionConfig,
+        sessions: *session.Cache,
         request: ipc.SessionRequest,
     ) !?session.Resolved {
         {
@@ -24,12 +23,7 @@ const ForwardIpcCtx = struct {
             defer self.mutex.unlock(self.io);
             if (!self.authenticated or self.failure != null) return error.UnexpectedEvent;
         }
-        const result = session.resolve(
-            arena,
-            self.io,
-            config,
-            request,
-        );
+        const result = sessions.resolve(self.io, request);
 
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
@@ -71,6 +65,8 @@ pub fn run(
         forwardIpcThread,
         .{&worker_to_greeter},
     );
+    var sessions = session.Cache.init(allocator, session_config.session_dirs);
+    defer sessions.deinit();
     const result: Result = client: {
         defer {
             // A blocked client write may hold the forwarding mutex.
@@ -88,10 +84,17 @@ pub fn run(
             var fba = std.heap.FixedBufferAllocator.init(&event_buf);
             var event = connection.readEvent(io, fba.allocator()) catch
                 break :client .disconnected;
-            var arena = std.heap.ArenaAllocator.init(allocator);
-            defer arena.deinit();
-
             switch (event) {
+                .list_sessions => {
+                    const menu = sessions.list(io) catch |err| {
+                        if (err == error.Canceled) return err;
+                        connection.writeEvent(io, &.{ .err = .{ .code = .internal_error } }) catch
+                            break :client .disconnected;
+                        continue;
+                    };
+                    connection.writeSessionList(io, menu) catch break :client .disconnected;
+                    continue;
+                },
                 .start_auth, .login_cancel => {
                     worker_to_greeter.mutex.lockUncancelable(io);
                     worker_to_greeter.authenticated = false;
@@ -99,8 +102,7 @@ pub fn run(
                 },
                 .start_session => |request| {
                     const resolved = worker_to_greeter.acceptSession(
-                        arena.allocator(),
-                        session_config,
+                        &sessions,
                         request,
                     ) catch |err| switch (err) {
                         error.OutOfMemory => return err,

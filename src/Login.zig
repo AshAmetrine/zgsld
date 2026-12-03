@@ -19,10 +19,12 @@ pub const Options = struct {
     auth: *Auth,
     service_name: [:0]const u8,
     tty: [:0]const u8,
+    custom_commands: bool = true,
+    desktop_sessions: ?[]const ipc.DesktopSession = null,
 };
 
 pub const Request = struct {
-    info: ipc.SessionInfo,
+    session: ipc.SessionRequest,
     /// Owned by the caller. Free after spawning the session child.
     env: std.process.Environ.Map,
 };
@@ -64,6 +66,15 @@ pub fn nextSession(self: *Login) !?Request {
                 else => return err,
             };
         switch (event) {
+            .list_sessions => {
+                if (self.opts.desktop_sessions) |sessions| {
+                    try self.opts.connection.writeSessionList(self.io, sessions);
+                } else {
+                    try self.opts.connection.writeEvent(self.io, &.{
+                        .err = .{ .code = .invalid_request },
+                    });
+                }
+            },
             .login_cancel => {
                 self.endAttempt();
                 // Confirm cancellation only after credentials and attempt data are released.
@@ -96,22 +107,25 @@ pub fn nextSession(self: *Login) !?Request {
             },
             .start_session => |request| {
                 if (!self.authenticated) return error.UnexpectedEvent;
-                const session: ?ipc.SessionInfo = switch (request) {
-                    .custom => |info| if (info.validate(build_options.x11_support)) |_|
-                        info
-                    else |_|
-                        null,
-                    .desktop => null,
+                const accepted = switch (request) {
+                    .custom => |info| custom: {
+                        if (!self.opts.custom_commands) break :custom false;
+                        info.validate(build_options.x11_support) catch break :custom false;
+                        break :custom true;
+                    },
+                    .desktop => |id| for (self.opts.desktop_sessions orelse &.{}) |session| {
+                        if (std.mem.eql(u8, session.id, id)) break true;
+                    } else false,
                 };
-                const info = session orelse {
+                if (!accepted) {
                     try self.opts.connection.writeEvent(self.io, &.{
                         .err = .{ .code = .invalid_request },
                     });
                     continue;
-                };
+                }
                 const env = self.env;
                 self.env = .init(self.allocator);
-                return .{ .info = info, .env = env };
+                return .{ .session = request, .env = env };
             },
             else => return error.UnexpectedEvent,
         }

@@ -28,6 +28,8 @@ pub const Codecs = struct {
 pub const Options = struct {
     codecs: ?Codecs = null,
     preview: Scenario = .{},
+    capabilities: ipc.Capabilities = .{ .custom_commands = true },
+    desktop_sessions: []const ipc.DesktopSession = &.{},
 };
 
 const Endpoint = struct {
@@ -49,7 +51,7 @@ const Endpoint = struct {
     }
 };
 
-/// Scenario data and codecs are borrowed until deinit. Resources start on connect.
+/// Scenario data, desktop sessions, and codecs are borrowed until deinit.
 pub fn init(process: ProcessContext, opts: Options) Preview {
     return .{ .process = process, .options = opts };
 }
@@ -76,7 +78,7 @@ pub fn connect(self: *Preview) !*ipc.Connection {
             .greeter = &ipc.cbor.interface,
             .daemon = &ipc.cbor.interface,
         };
-        self.client.init(io, fds.child, codecs.greeter, .{ .custom_commands = true });
+        self.client.init(io, fds.child, codecs.greeter, self.options.capabilities);
         self.server.init(io, fds.parent, codecs.daemon, .{});
         self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{self});
     }
@@ -93,7 +95,7 @@ fn ipcThreadMain(self: *Preview) void {
         self.process.gpa,
         self.process.io,
         &self.server.socket.interface,
-        self.options.preview,
+        self.options,
     );
     self.shutdownSockets();
     result catch |err| log.err("Preview failed: {s}", .{@errorName(err)});
@@ -103,15 +105,17 @@ fn run(
     allocator: std.mem.Allocator,
     io: std.Io,
     connection: *ipc.Connection,
-    options: Scenario,
+    options: Options,
 ) !void {
-    var mock = Mock.init(allocator, .{ .scenario = options });
+    var mock = Mock.init(allocator, .{ .scenario = options.preview });
     defer mock.deinit();
     var login = Login.init(allocator, io, .{
         .connection = connection,
         .auth = mock.auth(),
         .service_name = "",
         .tty = "",
+        .custom_commands = options.capabilities.custom_commands,
+        .desktop_sessions = if (options.capabilities.desktop_sessions) options.desktop_sessions else null,
     });
     defer login.deinit();
     var request = (login.nextSession() catch |err| switch (err) {

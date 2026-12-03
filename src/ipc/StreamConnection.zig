@@ -101,8 +101,11 @@ fn writeEvent(interface: *ipc.Connection, io: std.Io, event: *const ipc.Event) !
     defer self.write_mutex.unlock(io);
     const writer = self.transport.writer;
     defer std.crypto.secureZero(u8, writer.buffer[writer.end..]);
+    self.codec.writeEvent(writer, event) catch |err| {
+        if (err != error.EventTooLarge) writer.end = 0;
+        return err;
+    };
     errdefer writer.end = 0;
-    try self.codec.writeEvent(writer, event);
     try writer.flush();
 }
 

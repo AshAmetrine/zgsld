@@ -13,11 +13,16 @@ const fields = std.StaticStringMap(EntryField).initComptime(.{
     .{ "Hidden", .hidden },
 });
 
-pub fn parseFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !Entry {
-    const text = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024));
-    defer allocator.free(text);
+pub fn parseFile(
+    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    io: std.Io,
+    path: []const u8,
+) !Entry {
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(64 * 1024));
+    defer gpa.free(text);
     var reader = std.Io.Reader.fixed(text);
-    return parse(allocator, &reader, path);
+    return parse(arena, &reader, path);
 }
 
 fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader, path: []const u8) !Entry {

@@ -5,6 +5,24 @@ authenticate users and request a session to launch.
 
 ## Events
 
+### Desktop sessions
+
+The greeter can send `list_sessions` if the connection advertises the `desktop_sessions` capability.
+
+#### ZGSLD Response
+
+- `session_list_entry`
+
+  ZGSLD sends one entry per listed session. Each entry contains a desktop ID, display name, session kind, and optional icon.
+
+- `session_list_end`
+
+  Marks the end of the list. An empty list consists of this event alone.
+
+- `err`
+
+  ZGSLD sends this event with code `internal_error` if it fails to load the session list.
+
 ### Authentication
 
 The greeter sends `start_auth` to start authentication for the supplied username.
@@ -39,7 +57,8 @@ After successful authentication, the greeter can optionally set environment vari
 
 ### Session Request
 
-To request a session to start, the greeter must send the `start_session` event which carries the session type and command to be launched by ZGSLD.
+After successful authentication, the greeter can send `start_session` with a desktop session ID (`desktop`) or a
+session type and argument list (`custom`), depending on the connection's capabilities.
 
 #### ZGSLD Response
 

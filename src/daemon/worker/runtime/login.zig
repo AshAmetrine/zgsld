@@ -31,16 +31,18 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     var request = try login.nextSession() orelse return;
     defer request.env.deinit();
     if (signals.shutdownRequested()) return;
-    if (request.info.session_type == .x11 and !request.env.contains("XDG_SESSION_TYPE")) {
+    // The daemon resolves desktop IDs before forwarding the request to the worker.
+    const info = request.session.custom;
+    if (info.session_type == .x11 and !request.env.contains("XDG_SESSION_TYPE")) {
         try request.env.put("XDG_SESSION_TYPE", "x11");
     }
     var arena = std.heap.ArenaAllocator.init(runtime.allocator);
     defer arena.deinit();
-    const argv = try runtime.wrapArgv(arena.allocator(), request.info);
+    const argv = try runtime.wrapArgv(arena.allocator(), info);
     login.conversation.connection = null;
     connection.interface.close(runtime.io);
     try runtime.runSession(.{
-        .session_type = request.info.session_type,
+        .session_type = info.session_type,
         .argv = argv,
         .env_map = &request.env,
     });

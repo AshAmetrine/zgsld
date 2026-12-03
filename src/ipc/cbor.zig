@@ -46,7 +46,7 @@ pub fn writeEvent(_: *ipc.Codec, writer: *std.Io.Writer, event: *const ipc.Event
     };
     var encoded: std.Io.Writer = .fixed(&buffer);
     cbor.stringify(event.*, .{}, &encoded) catch |err| switch (err) {
-        error.WriteFailed => return error.BufferTooSmall,
+        error.WriteFailed => return error.EventTooLarge,
         else => return err,
     };
     try writer.writeAll(encoded.buffered());

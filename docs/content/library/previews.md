@@ -19,3 +19,19 @@ var connector = zgsld.Connector.Preview.init(.fromInit(&init), .{
 ```
 
 Use `post_auth_steps` to add steps that run after authentication succeeds.
+
+## Desktop sessions
+
+Pass a session list to preview desktop session selection and launch.
+
+```zig
+const sessions: []const zgsld.ipc.DesktopSession = &.{
+    .{ .id = "demo", .name = "Demo Desktop", .kind = .wayland, .icon = "computer" },
+};
+var connector = zgsld.Connector.Preview.init(.fromInit(&init), .{
+    .capabilities = .{ .desktop_sessions = true },
+    .desktop_sessions = sessions,
+});
+```
+
+Preview returns the configured list in response to `list_sessions` and sends `session_accepted` when the greeter requests a launch by an ID in that list.

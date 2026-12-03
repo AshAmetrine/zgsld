@@ -36,6 +36,16 @@ pub const SessionRequest = union(enum) {
     custom: SessionInfo,
 };
 
+/// A desktop session that a greeter can offer by ID.
+pub const DesktopSession = struct {
+    pub const Kind = enum { wayland, x11, tty };
+
+    id: []const u8,
+    name: []const u8,
+    kind: Kind,
+    icon: ?[]const u8 = null,
+};
+
 /// Environment variable entry sent by the greeter before `start_session`.
 pub const SessionEnvVar = struct {
     key: []const u8,
@@ -92,6 +102,9 @@ pub const Event = union(enum) {
     err: ErrorInfo,
     session_accepted: void,
     login_cancelled: void,
+    list_sessions: void,
+    session_list_entry: DesktopSession,
+    session_list_end: void,
 };
 
 pub const Codec = struct {
@@ -115,6 +128,8 @@ pub const Codec = struct {
         return self.vtable.readEvent(self, reader, writer, allocator);
     }
 
+    /// Return error.EventTooLarge only if the event exceeds the codec's size limit
+    /// and the codec can continue without having written any bytes for that event.
     pub fn writeEvent(self: *Codec, writer: *std.Io.Writer, event: *const Event) !void {
         return self.vtable.writeEvent(self, writer, event);
     }
@@ -127,6 +142,7 @@ pub const Transport = struct {
 
 /// Daemon features available to the greeter.
 pub const Capabilities = struct {
+    /// Supports listing desktop sessions and launching them by ID.
     desktop_sessions: bool = false,
     custom_commands: bool = false,
 };
@@ -157,8 +173,21 @@ pub const Connection = struct {
 
     /// Sends a complete event, including flushing any buffered output.
     /// Borrowed event data is consumed before returning. Close on I/O failure.
+    /// On error.EventTooLarge, no bytes were sent for the event and writing can continue.
     pub fn writeEvent(self: *Connection, io: std.Io, event: *const Event) !void {
         return self.vtable.writeEvent(self, io, event);
+    }
+
+    /// Sends a session list, omitting entries that exceed the event size limit.
+    pub fn writeSessionList(self: *Connection, io: std.Io, sessions: []const DesktopSession) !void {
+        for (sessions) |session| {
+            const event: Event = .{ .session_list_entry = session };
+            self.writeEvent(io, &event) catch |err| switch (err) {
+                error.EventTooLarge => continue,
+                else => return err,
+            };
+        }
+        try self.writeEvent(io, &.session_list_end);
     }
 
     /// Unblocks I/O without releasing resources. Safe concurrently with close.

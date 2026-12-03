@@ -38,7 +38,7 @@ pub const GreeterConfig = struct {
 
 pub const SessionDir = struct {
     path: []const u8,
-    kind: enum { wayland, x11, tty },
+    kind: ipc.DesktopSession.Kind,
 };
 
 pub const SessionConfig = struct {
