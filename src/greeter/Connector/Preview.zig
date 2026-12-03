@@ -109,7 +109,8 @@ fn run(
 ) !void {
     var mock = Mock.init(allocator, .{ .scenario = options.preview });
     defer mock.deinit();
-    var login = Login.init(allocator, io, .{
+    var login: Login = undefined;
+    login.init(allocator, io, .{
         .connection = connection,
         .auth = mock.auth(),
         .service_name = "",

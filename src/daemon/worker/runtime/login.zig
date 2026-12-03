@@ -17,7 +17,8 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     defer connection.interface.close(runtime.io);
     var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty = try runtime.vt.resolveTtyDevicePath(runtime.io, &tty_buf);
-    var login = Login.init(runtime.allocator, runtime.io, .{
+    var login: Login = undefined;
+    login.init(runtime.allocator, runtime.io, .{
         .connection = &connection.interface,
         .auth = runtime.auth,
         .service_name = opts.service_name,

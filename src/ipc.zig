@@ -5,6 +5,7 @@ const Auth = @import("auth");
 
 pub const cbor = @import("ipc/cbor.zig");
 pub const StreamConnection = @import("ipc/StreamConnection.zig");
+pub const WipingAllocator = @import("ipc/WipingAllocator.zig");
 
 /// Session backend used to launch a resolved session.
 pub const SessionType = enum(u8) {

@@ -21,8 +21,8 @@ pub fn spawn(opts: SpawnOpts) !std.process.Child {
         .autologin => &.{},
     };
     var file_buf: [2]std.Io.File = undefined;
-    var scratch: std.heap.BufferFirstAllocator = .init(std.mem.asBytes(&file_buf), opts.allocator);
-    const allocator = scratch.allocator();
+    var bfa: std.heap.BufferFirstAllocator = .init(std.mem.asBytes(&file_buf), opts.allocator);
+    const allocator = bfa.allocator();
     const files = try std.mem.concat(allocator, std.Io.File, &.{ &.{opts.worker_file}, extra_files });
     defer allocator.free(files);
     return std.process.spawn(opts.io, .{

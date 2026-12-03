@@ -12,7 +12,7 @@ opts: Options,
 conversation: IpcConversation,
 env: std.process.Environ.Map,
 authenticated: bool = false,
-event_buf: [ipc.cbor.max_event_bytes]u8 align(@alignOf([]const u8)) = undefined,
+arena: std.heap.ArenaAllocator,
 
 pub const Options = struct {
     connection: *ipc.Connection,
@@ -30,13 +30,14 @@ pub const Request = struct {
 };
 
 /// Borrows options until deinit. Keep Login at a stable address during use.
-pub fn init(allocator: std.mem.Allocator, io: std.Io, opts: Options) Login {
-    return .{
+pub fn init(self: *Login, allocator: std.mem.Allocator, io: std.Io, opts: Options) void {
+    self.* = .{
         .allocator = allocator,
         .io = io,
         .opts = opts,
         .conversation = .{ .io = io, .connection = opts.connection },
         .env = .init(allocator),
+        .arena = .init(ipc.WipingAllocator.init(&self.allocator)),
     };
 }
 
@@ -47,22 +48,21 @@ pub fn deinit(self: *Login) void {
 }
 
 /// Returns a request with an owned environment, or null on disconnect. Authentication
-/// and the event buffer remain alive until deinit or the next call, after session children stop.
+/// and the decoded request remain alive until deinit or the next call, after session children stop.
 /// Connection-owned request data also expires on the next connection read or close.
 pub fn nextSession(self: *Login) !?Request {
     self.endAttempt();
+    const arena = &self.arena;
     self.conversation.connection = self.opts.connection;
     errdefer self.endAttempt();
     while (true) {
-        std.crypto.secureZero(u8, &self.event_buf);
-        var fba = std.heap.FixedBufferAllocator.init(&self.event_buf);
-        const event = self.opts.connection.readEvent(self.io, fba.allocator()) catch |err|
+        _ = arena.reset(.free_all);
+        const event = self.opts.connection.readEvent(self.io, arena.allocator()) catch |err|
             switch (err) {
                 error.EndOfStream => {
                     self.endAttempt();
                     return null;
                 },
-                error.OutOfMemory => return error.BufferTooSmall,
                 else => return err,
             };
         switch (event) {
@@ -151,7 +151,7 @@ fn endAttempt(self: *Login) void {
     self.env.deinit();
     self.env = .init(self.allocator);
     self.authenticated = false;
-    std.crypto.secureZero(u8, &self.event_buf);
+    _ = self.arena.reset(.free_all);
 }
 
 fn reportInternalError(self: *Login, err: anyerror) !void {

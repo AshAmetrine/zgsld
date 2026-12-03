@@ -20,23 +20,9 @@ pub const Resolved = struct {
                 });
             }
         }
-        var encoded_buf: [ipc.cbor.max_event_bytes]u8 = undefined;
-        defer std.crypto.secureZero(u8, &encoded_buf);
-        var encoded: std.Io.Writer = .fixed(&encoded_buf);
-        try ipc.cbor.interface.writeEvent(&encoded, &.{
+        try ipc.cbor.interface.writeEvent(&discarding.writer, &.{
             .start_session = .{ .custom = self.info },
         });
-
-        // Ensure the request fits in the buffer.
-        var decoded: [ipc.cbor.max_event_bytes]u8 align(@alignOf([]const u8)) = undefined;
-        defer std.crypto.secureZero(u8, &decoded);
-        var fba = std.heap.FixedBufferAllocator.init(&decoded);
-        var reader: std.Io.Reader = .fixed(encoded.buffered());
-        _ = ipc.cbor.interface.readEvent(&reader, &discarding.writer, fba.allocator()) catch |err|
-            switch (err) {
-                error.OutOfMemory => return error.BufferTooSmall,
-                else => return err,
-            };
     }
 };
 
