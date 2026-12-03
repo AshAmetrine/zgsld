@@ -219,39 +219,50 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
 
 const source_profiles = "[ -f /etc/profile ] && . /etc/profile; " ++
     "[ -f \"$HOME/.profile\" ] && . \"$HOME/.profile\"; ";
+const source_x11_profiles = source_profiles ++ "[ -f /etc/xprofile ] && . /etc/xprofile; " ++
+    "[ -f \"$HOME/.xprofile\" ] && . \"$HOME/.xprofile\"; ";
 
 pub fn wrapArgv(
     self: *const Runtime,
     arena: std.mem.Allocator,
-    argv: []const []const u8,
+    info: ipc.SessionInfo,
 ) !Argv {
+    const load_profiles = "load_profiles() { ";
+    const exec_argv = ":; }; load_profiles; exec \"$@\"";
     const prefix: []const ?[*:0]const u8 = if (self.session_wrapper) |wrapper| switch (wrapper) {
         .path => |path| &.{path.ptr},
         .source_profile => &.{
             "/bin/sh",
             "-c",
-            "load_profiles() { " ++ source_profiles ++ ":; }; load_profiles; exec \"$@\"",
+            if (info.session_type == .x11)
+                load_profiles ++ source_x11_profiles ++ exec_argv
+            else
+                load_profiles ++ source_profiles ++ exec_argv,
             "/bin/sh",
         },
     } else &.{};
-    const result = try arena.allocSentinel(?[*:0]const u8, prefix.len + argv.len, null);
+    const result = try arena.allocSentinel(?[*:0]const u8, prefix.len + info.argv.len, null);
     @memcpy(result[0..prefix.len], prefix);
-    for (argv, result[prefix.len..]) |arg, *ptr| ptr.* = try arena.dupeSentinel(u8, arg, 0);
+    for (info.argv, result[prefix.len..]) |arg, *ptr| ptr.* = try arena.dupeSentinel(u8, arg, 0);
     return result.ptr;
 }
 
 pub fn shellArgv(
     self: *const Runtime,
     arena: std.mem.Allocator,
+    session_type: ipc.SessionType,
     command: []const u8,
 ) ![4:null]?[*:0]const u8 {
     // Keep profile variables in scope when the shell evaluates the command.
-    const path: ?[:0]const u8, const prefix: []const u8 =
+    const path: ?[:0]const u8, const profiles: []const u8 =
         if (self.session_wrapper) |wrapper| switch (wrapper) {
-            .path => |path| .{ path, "exec " },
-            .source_profile => .{ null, source_profiles ++ "exec " },
-        } else .{ null, "exec " };
-    const script = try std.mem.concatWithSentinel(arena, u8, &.{ prefix, command }, 0);
+            .path => |path| .{ path, "" },
+            .source_profile => .{
+                null,
+                if (session_type == .x11) source_x11_profiles else source_profiles,
+            },
+        } else .{ null, "" };
+    const script = try std.mem.concatWithSentinel(arena, u8, &.{ profiles, "exec ", command }, 0);
     if (path) |wrapper| return .{ wrapper.ptr, "/bin/sh", "-c", script.ptr };
     return .{ "/bin/sh", "-c", script.ptr, null };
 }

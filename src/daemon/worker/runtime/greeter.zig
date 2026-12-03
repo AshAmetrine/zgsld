@@ -18,7 +18,7 @@ pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void
 
     var arena = std.heap.ArenaAllocator.init(runtime.allocator);
     defer arena.deinit();
-    const argv = try runtime.shellArgv(arena.allocator(), settings.command);
+    const argv = try runtime.shellArgv(arena.allocator(), settings.session_type, settings.command);
     try runtime.runSession(.{
         .session_type = settings.session_type,
         .argv = &argv,

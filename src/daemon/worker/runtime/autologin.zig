@@ -33,7 +33,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     }
     var arena = std.heap.ArenaAllocator.init(runtime.allocator);
     defer arena.deinit();
-    const argv = try runtime.shellArgv(arena.allocator(), opts.command);
+    const argv = try runtime.shellArgv(arena.allocator(), opts.session_type, opts.command);
     try runtime.runSession(.{
         .session_type = opts.session_type,
         .argv = &argv,
