@@ -27,9 +27,9 @@ The callback returns the environment variables to set and the files the greeter 
 
 ```zig
 fn prepare(interface: *zgsld.Endpoint, _: std.Io) !zgsld.Endpoint.Launch {
-    const self: *Zgsld = @fieldParentPtr("interface", interface);
+    const self: *CustomEndpoint = @fieldParentPtr("interface", interface);
     std.debug.assert(self.sockets == null);
-    self.sockets = try SocketPair.init(.{});
+    self.sockets = try SocketPair.init();
     const sockets = self.sockets.?;
 
     self.environment[0] = .{
@@ -45,11 +45,12 @@ fn prepare(interface: *zgsld.Endpoint, _: std.Io) !zgsld.Endpoint.Launch {
 
 During greeter startup, the daemon calls `connect` to obtain an `ipc.Connection`.
 
-`Endpoint.Zgsld` closes the daemon's copy of the greeter's socket and wraps the other socket in a `StreamConnection`.
+`Endpoint.Zgsld` closes its copy of the greeter's socket, wraps the other
+socket in a `StreamConnection`, and sends its capabilities to the greeter.
 
 ```zig
 fn connect(interface: *zgsld.Endpoint, io: std.Io) !?*zgsld.ipc.Connection {
-    const self: *Zgsld = @fieldParentPtr("interface", interface);
+    const self: *CustomEndpoint = @fieldParentPtr("interface", interface);
     const sockets = self.sockets orelse return null;
     self.sockets = null;
     sockets.child.close(io);
@@ -73,7 +74,7 @@ Use `close` to release resources stored on the endpoint. ZGSLD also calls it if 
 
 ```zig
 fn close(interface: *zgsld.Endpoint, io: std.Io) void {
-    const self: *Zgsld = @fieldParentPtr("interface", interface);
+    const self: *CustomEndpoint = @fieldParentPtr("interface", interface);
     if (self.sockets) |sockets| {
         sockets.parent.close(io);
         sockets.child.close(io);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const ipc = @import("ipc");
+const cbor = ipc.cbor;
 const Connector = @import("../Connector.zig");
 const ProcessContext = @import("common").ProcessContext;
 const common = @import("common");
@@ -38,8 +39,12 @@ pub fn connect(self: *Zgsld) !*ipc.Connection {
         try common.setCloseOnExec(fd);
 
         self.client.initSocket(self.process.io, file, &self.read_buf, &self.write_buf, .{
-            .capabilities = .{ .desktop_sessions = true, .custom_commands = true },
+            .capabilities = .{},
         });
+        const max_capabilities_bytes = 128;
+        var record_buf: [max_capabilities_bytes]u8 = undefined;
+        const bytes = try cbor.readRecord(self.client.transport.reader, &record_buf);
+        self.client.interface.capabilities = try cbor.decode(ipc.Capabilities, bytes, null);
         self.initialized = true;
     }
 

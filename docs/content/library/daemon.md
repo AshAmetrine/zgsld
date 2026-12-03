@@ -61,21 +61,9 @@ See [Writing an endpoint](endpoints.md) to create your own.
 
 ### Custom IPC codecs
 
-An endpoint may use its own codec or let you supply one. `Endpoint.Zgsld` uses CBOR by default and accepts a custom codec through the `.codec` option.
-
-```zig
-var endpoint = zgsld.Endpoint.Zgsld.init(.{
-    .codec = &codec.interface,
-});
-defer endpoint.deinit(init.io);
-
-try zgsld.run(.fromInit(&init), .{
-    .config = config,
-    .endpoint = &endpoint.interface,
-});
-```
-
-See [Custom IPC codecs](ipc.md) for details on writing a custom codec.
+`Endpoint.Zgsld` uses the native CBOR protocol. For a different protocol,
+implement a custom endpoint and pass its codec to `ipc.StreamConnection`.
+See [Custom IPC codecs](ipc.md).
 
 ## Custom authentication
 

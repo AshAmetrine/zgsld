@@ -1,5 +1,6 @@
 const std = @import("std");
 const ipc = @import("ipc");
+const cbor = ipc.cbor;
 const SocketPair = @import("common").SocketPair;
 const Endpoint = @import("../Endpoint.zig");
 const Zgsld = @This();
@@ -10,7 +11,7 @@ interface: Endpoint = .{ .vtable = &.{
     .close = close,
 } },
 connection: ipc.StreamConnection = undefined,
-codec: *ipc.Codec,
+capabilities: ipc.Capabilities,
 sockets: ?SocketPair = null,
 read_buf: [4096]u8 = undefined,
 write_buf: [4096]u8 = undefined,
@@ -19,11 +20,12 @@ environment: [1]Endpoint.EnvironmentVariable = undefined,
 files: [1]std.Io.File = undefined,
 
 pub const Options = struct {
-    codec: *ipc.Codec = &ipc.cbor.interface,
+    /// Capabilities advertised to the greeter. The daemon enforces its own policy.
+    capabilities: ipc.Capabilities = .{ .desktop_sessions = true, .custom_commands = true },
 };
 
 pub fn init(opts: Options) Zgsld {
-    return .{ .codec = opts.codec };
+    return .{ .capabilities = opts.capabilities };
 }
 
 pub fn deinit(self: *Zgsld, io: std.Io) void {
@@ -50,8 +52,13 @@ fn connect(interface: *Endpoint, io: std.Io) !?*ipc.Connection {
     sockets.child.close(io);
     self.connection.initSocket(io, sockets.parent, &self.read_buf, &self.write_buf, .{
         .capabilities = .{},
-        .codec = self.codec,
     });
+    errdefer self.connection.interface.close(io);
+    const writer = self.connection.transport.writer;
+    const max_capabilities_bytes = 128;
+    var buffer: [max_capabilities_bytes]u8 = undefined;
+    try cbor.writeRecord(writer, self.capabilities, &buffer);
+    try writer.flush();
     return &self.connection.interface;
 }
 
