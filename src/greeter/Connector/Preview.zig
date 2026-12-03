@@ -35,8 +35,17 @@ const Endpoint = struct {
     write_buf: [4096]u8 = undefined,
     socket: ipc.StreamConnection,
 
-    fn init(self: *Endpoint, io: std.Io, file: std.Io.File, codec: *ipc.Codec) void {
-        self.socket.initSocket(io, file, &self.read_buf, &self.write_buf, .{ .codec = codec });
+    fn init(
+        self: *Endpoint,
+        io: std.Io,
+        file: std.Io.File,
+        codec: *ipc.Codec,
+        capabilities: ipc.Capabilities,
+    ) void {
+        self.socket.initSocket(io, file, &self.read_buf, &self.write_buf, .{
+            .capabilities = capabilities,
+            .codec = codec,
+        });
     }
 };
 
@@ -67,8 +76,8 @@ pub fn connect(self: *Preview) !*ipc.Connection {
             .greeter = &ipc.cbor.interface,
             .daemon = &ipc.cbor.interface,
         };
-        self.client.init(io, fds.child, codecs.greeter);
-        self.server.init(io, fds.parent, codecs.daemon);
+        self.client.init(io, fds.child, codecs.greeter, .{ .custom_commands = true });
+        self.server.init(io, fds.parent, codecs.daemon, .{});
         self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{self});
     }
     return &self.client.socket.interface;

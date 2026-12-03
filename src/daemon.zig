@@ -150,7 +150,7 @@ fn runSessions(
                     session_socks.parent,
                     &read_buf,
                     &write_buf,
-                    .{},
+                    .{ .capabilities = .{} },
                 );
                 defer worker_connection.interface.close(process.io);
                 const session = try spawnWorker(process, exe_path, opts.config, shutdown, .{

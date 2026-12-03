@@ -125,4 +125,6 @@ fn daemonMain(init: std.process.Init) !void {
 
 To connect to a different daemon, use an `ipc.Connection` that implements the daemon's protocol.
 
+Check `connection.capabilities` to see what the daemon supports.
+
 See [Libraries and Daemons](../ecosystem.md#libraries-and-daemons) for libraries that provide connections to other daemons.

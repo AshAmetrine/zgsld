@@ -54,6 +54,7 @@ fn connect(interface: *zgsld.Endpoint, io: std.Io) !?*zgsld.ipc.Connection {
     self.sockets = null;
     sockets.child.close(io);
     self.connection.initSocket(io, sockets.parent, &self.read_buf, &self.write_buf, .{
+        .capabilities = .{},
         .codec = self.codec,
     });
     return &self.connection.interface;

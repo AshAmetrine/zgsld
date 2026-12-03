@@ -13,7 +13,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
     var rbuf: [4096]u8 = undefined;
     var wbuf: [4096]u8 = undefined;
     var connection: ipc.StreamConnection = undefined;
-    connection.initSocket(runtime.io, opts.ipc_socket, &rbuf, &wbuf, .{});
+    connection.initSocket(runtime.io, opts.ipc_socket, &rbuf, &wbuf, .{ .capabilities = .{} });
     defer connection.interface.close(runtime.io);
     var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tty = try runtime.vt.resolveTtyDevicePath(runtime.io, &tty_buf);

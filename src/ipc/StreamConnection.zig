@@ -2,12 +2,7 @@ const std = @import("std");
 const ipc = @import("../ipc.zig");
 const StreamConnection = @This();
 
-interface: ipc.Connection = .{ .vtable = &.{
-    .readEvent = readEvent,
-    .writeEvent = writeEvent,
-    .interrupt = interrupt,
-    .close = close,
-} },
+interface: ipc.Connection,
 transport: ipc.Transport,
 codec: *ipc.Codec,
 callbacks: Callbacks,
@@ -24,13 +19,26 @@ pub const Callbacks = struct {
 };
 
 pub const Options = struct {
+    capabilities: ipc.Capabilities,
     codec: *ipc.Codec = &ipc.cbor.interface,
     callbacks: Callbacks,
 };
 
+const vtable: ipc.Connection.VTable = .{
+    .readEvent = readEvent,
+    .writeEvent = writeEvent,
+    .interrupt = interrupt,
+    .close = close,
+};
+
 /// Borrows the reader, writer, and codec until close.
 pub fn init(transport: ipc.Transport, opts: Options) StreamConnection {
-    return .{ .transport = transport, .codec = opts.codec, .callbacks = opts.callbacks };
+    return .{
+        .interface = .{ .vtable = &vtable, .capabilities = opts.capabilities },
+        .transport = transport,
+        .codec = opts.codec,
+        .callbacks = opts.callbacks,
+    };
 }
 
 /// Takes ownership of file and borrows the buffers and codec until close.
@@ -41,9 +49,13 @@ pub fn initSocket(
     file: std.Io.File,
     read_buf: []u8,
     write_buf: []u8,
-    opts: struct { codec: *ipc.Codec = &ipc.cbor.interface },
+    opts: struct {
+        capabilities: ipc.Capabilities,
+        codec: *ipc.Codec = &ipc.cbor.interface,
+    },
 ) void {
     self.* = .{
+        .interface = .{ .vtable = &vtable, .capabilities = opts.capabilities },
         .transport = undefined,
         .codec = opts.codec,
         .callbacks = .{ .interrupt = interruptSocket, .close = closeSocket },

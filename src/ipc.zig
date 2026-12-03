@@ -125,11 +125,18 @@ pub const Transport = struct {
     writer: *std.Io.Writer,
 };
 
+/// Daemon features available to the greeter.
+pub const Capabilities = struct {
+    desktop_sessions: bool = false,
+    custom_commands: bool = false,
+};
+
 /// An event channel shared by greeters and daemon endpoints.
 /// Keep its storage alive until close and all interruption callers have finished.
 /// One read and one write may run concurrently. Stop all I/O before closing.
 pub const Connection = struct {
     vtable: *const VTable,
+    capabilities: Capabilities,
     mutex: std.Io.Mutex = .init,
     closed: bool = false,
 

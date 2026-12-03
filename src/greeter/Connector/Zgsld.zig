@@ -37,7 +37,9 @@ pub fn connect(self: *Zgsld) !*ipc.Connection {
         errdefer file.close(self.process.io);
         try common.setCloseOnExec(fd);
 
-        self.client.initSocket(self.process.io, file, &self.read_buf, &self.write_buf, .{});
+        self.client.initSocket(self.process.io, file, &self.read_buf, &self.write_buf, .{
+            .capabilities = .{ .desktop_sessions = true, .custom_commands = true },
+        });
         self.initialized = true;
     }
 
