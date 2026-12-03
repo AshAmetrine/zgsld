@@ -189,7 +189,7 @@ pub fn build(b: *std.Build) !void {
     if (!is_top_level) return;
 
     const clap = try b.dependencyLazy("clap", .{ .target = target, .optimize = optimize });
-    const zigini = try b.dependencyLazy("zigini", .{ .target = target, .optimize = optimize });
+    const toml = try b.dependencyLazy("toml", .{ .target = target, .optimize = optimize });
 
     const exe = b.addExecutable(.{
         .name = "zgsld",
@@ -200,7 +200,7 @@ pub fn build(b: *std.Build) !void {
             .imports = &.{
                 .{ .name = "build_options", .module = build_options_mod },
                 .{ .name = "clap", .module = clap.module("clap") },
-                .{ .name = "zigini", .module = zigini.module("zigini") },
+                .{ .name = "toml", .module = toml.module("toml") },
                 .{ .name = "daemon", .module = daemon },
             },
             .link_libc = true,

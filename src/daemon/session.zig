@@ -64,12 +64,8 @@ fn resolveDesktop(
 
     var filename_buf: [std.Io.Dir.max_name_bytes]u8 = undefined;
     const filename = try std.mem.print(&filename_buf, "{s}.desktop", .{key});
-    const directories = [_]struct { path: []const u8, session_type: ipc.SessionType }{
-        .{ .path = config.wayland_dir, .session_type = .command },
-        .{ .path = config.x11_dir, .session_type = .x11 },
-    };
-    for (directories) |directory| {
-        if (directory.session_type == .x11 and !build_options.x11_support) continue;
+    for (config.session_dirs) |directory| {
+        if (directory.kind == .x11 and !build_options.x11_support) continue;
         if (directory.path.len == 0) continue;
 
         var cwd_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -86,14 +82,11 @@ fn resolveDesktop(
         };
         return .{
             .info = .{
-                .session_type = directory.session_type,
+                .session_type = if (directory.kind == .x11) .x11 else .command,
                 .argv = entry.argv,
             },
             .environment = .{
-                .{ .key = "XDG_SESSION_TYPE", .value = switch (directory.session_type) {
-                    .command => "wayland",
-                    .x11 => "x11",
-                } },
+                .{ .key = "XDG_SESSION_TYPE", .value = @tagName(directory.kind) },
                 .{ .key = "XDG_SESSION_DESKTOP", .value = key },
                 .{ .key = "XDG_CURRENT_DESKTOP", .value = if (entry.desktop_names) |names|
                     names.value

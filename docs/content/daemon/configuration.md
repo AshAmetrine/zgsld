@@ -4,42 +4,41 @@ slug: /configuration
 
 # Configuration
 
-The default config file path is `/etc/zgsld/zgsld.ini`.
+The default config file path is `/etc/zgsld/zgsld.toml`.
 Set `command` in the `[greeter]` section to your greeter executable.
 
-See [`res/zgsld.ini`](https://github.com/ashametrine/zgsld/blob/main/res/zgsld.ini) for the available sections and settings.
+See [`res/zgsld.toml`](https://github.com/ashametrine/zgsld/blob/main/res/zgsld.toml) for the available sections and settings.
 
 ## Example
 
-```ini
+```toml
 # VT handling mode for the greeter/session.
-# valid values: current, unmanaged, or a VT number
-vt = current
+# Valid values are "current", "unmanaged", or { number = 1 }.
+vt = "current"
 
 # Switch to the configured VT instead of waiting for it at startup.
 switch_vt = true
 
 [session]
 # PAM service used for user authentication and session management
-service_name = zgsld
+service_name = "zgsld"
 
-# Leave empty to run session commands directly, with no wrapper.
-# valid values: empty, source_profile, absolute path to a wrapper
-wrapper = source_profile
+# Use "none" to run the session command directly.
+wrapper = "source_profile"
 
 # Optional command run as the session user after logout
-logout_command =
+# logout_command = "/usr/local/bin/session-cleanup"
 
 [autologin]
 # Autologin user
-user =
+# user = "alice"
 
 # Session backend used for autologin.
 # valid values: command, x11
-session_type = command
+session_type = "command"
 
 # Session command with optional args
-command =
+# command = "/usr/bin/sway"
 
 # Delay before autologin starts.
 # Any local input during the delay will spawn the greeter instead.
@@ -47,30 +46,28 @@ timeout_seconds = 0
 
 [greeter]
 # The user the greeter is run as
-user = greeter
+user = "greeter"
 
 # PAM service for starting a greeter session
-service_name = zgsld-greeter
+service_name = "zgsld-greeter"
 
 # Session backend used to run the greeter.
 # valid values: command, x11
-session_type = command
+session_type = "command"
 
 # Greeter command with optional args
-command = /usr/bin/zgsld-agetty-greeter
+command = "/usr/bin/zgsld-agetty-greeter"
 
-# Only when built with X11 support (enabled by default)
-[x11]
-# X server command with optional args
-command = /bin/X
+# Uncomment these settings only when built with X11 support.
+# [x11]
+# command = "/bin/X"
 
 # Time to wait for the X server to become ready.
-startup_timeout_seconds = 10
+# startup_timeout_seconds = 10
 
 # VT used for X11 sessions.
-# Leave empty to use the main vt setting.
-# valid values: empty or a VT number
-vt =
+# Omit to use the main vt setting.
+# vt = 7
 ```
 
 ## Option Reference
@@ -80,7 +77,7 @@ vt =
 Controls how zgsld manages the active TTY/VT for the greeter and session.
 
 - Default: `current`
-- Valid values: `current`, `unmanaged`, or a VT number such as `1`
+- Valid values: `"current"`, `"unmanaged"`, or `{ number = 1 }`
 
 Use `current` when zgsld is started with a current controlling TTY.
 
@@ -91,8 +88,8 @@ whether zgsld switches to it or waits for it at startup.
 
 Example:
 
-```ini
-vt = current
+```toml
+vt = "current"
 ```
 
 ### `switch_vt`
@@ -108,12 +105,27 @@ if `vt` is set to `current` or `unmanaged`, this setting has no effect.
 
 Example:
 
-```ini
-vt = 2
+```toml
+vt = { number = 2 }
 switch_vt = false
 ```
 
 ### `[session]`
+#### `session_dirs`
+
+ZGSLD searches `session_dirs` in order. The first directory containing the requested desktop file determines the session type from its `kind` (`wayland`, `x11`, or `tty`). Builds without X11 support skip `x11` entries.
+
+```toml
+[session]
+session_dirs = [
+  { path = "/usr/share/wayland-sessions", kind = "wayland" },
+  { path = "/usr/share/xsessions", kind = "x11" },
+
+  # Example TTY session directory
+  # { path = "/etc/zgsld/tty-sessions", kind = "tty" },
+]
+```
+
 #### `service_name`
 
 Controls which PAM service is used for user authentication and session management.
@@ -123,9 +135,9 @@ Controls which PAM service is used for user authentication and session managemen
 
 Example:
 
-```ini
+```toml
 [session]
-service_name = login
+service_name = "login"
 ```
 
 #### `wrapper`
@@ -133,12 +145,12 @@ service_name = login
 Selects the wrapper used to launch user sessions. A custom wrapper receives the session executable as its first argument, followed by its arguments.
 
 - Default: `source_profile`
-- Valid values: empty, `source_profile` or an absolute path to a wrapper
+- Valid values: `"source_profile"`, `"none"`, or a table containing an absolute `path`
 
 Example:
-```ini
+```toml
 [session]
-wrapper = /usr/local/bin/zgsld-session-wrapper
+wrapper = { path = "/usr/local/bin/zgsld-session-wrapper" }
 ```
 
 #### `logout_command`
@@ -149,24 +161,24 @@ Runs a shell command as the session user after their session process exits.
 
 Example:
 
-```ini
+```toml
 [session]
-logout_command = /usr/local/bin/session-cleanup
+logout_command = "/usr/local/bin/session-cleanup"
 ```
 
 ### `[autologin]`
 #### `user`
 
-Sets the account used for autologin. Leave it empty to disable autologin.
+Sets the account used for autologin. Omit it to disable autologin.
 
 - Default: unset
-- Valid values: username or empty
+- Valid values: username
 
 Example:
 
-```ini
+```toml
 [autologin]
-user = alice
+user = "alice"
 ```
 
 #### `session_type`
@@ -178,9 +190,9 @@ Controls how the autologin session is launched.
 
 Example:
 
-```ini
+```toml
 [autologin]
-session_type = command
+session_type = "command"
 ```
 
 #### `command`
@@ -192,9 +204,9 @@ Sets the session command run for autologin. This should usually point to the use
 
 Example:
 
-```ini
+```toml
 [autologin]
-command = /usr/bin/sway
+command = "/usr/bin/sway"
 ```
 
 #### `timeout_seconds`
@@ -206,7 +218,7 @@ Sets how long zgsld waits before launching autologin. Any local input during the
 
 Example:
 
-```ini
+```toml
 [autologin]
 timeout_seconds = 5
 ```
@@ -221,9 +233,9 @@ Sets the system account used to run the greeter process.
 
 Example:
 
-```ini
+```toml
 [greeter]
-user = greeter
+user = "greeter"
 ```
 
 #### `service_name`
@@ -236,9 +248,9 @@ When unset, it defaults to the same `service_name` as in `[session]`.
 
 Example:
 
-```ini
+```toml
 [greeter]
-service_name =
+# service_name = "zgsld-greeter"
 ```
 
 #### `session_type`
@@ -250,9 +262,9 @@ Controls how the greeter session is launched.
 
 Example:
 
-```ini
+```toml
 [greeter]
-session_type = command
+session_type = "command"
 ```
 
 #### `command`
@@ -264,9 +276,9 @@ Sets the greeter command zgsld runs. This has to be set or zgsld has no greeter 
 
 Example:
 
-```ini
+```toml
 [greeter]
-command = /usr/bin/zgsld-agetty-greeter
+command = "/usr/bin/zgsld-agetty-greeter"
 ```
 
 ### `[x11]`
@@ -282,9 +294,9 @@ Sets the X server command used for X11 sessions. Only applicable when zgsld is b
 
 Example:
 
-```ini
+```toml
 [x11]
-command = /bin/X
+command = "/bin/X"
 ```
 
 #### `startup_timeout_seconds`
@@ -296,7 +308,7 @@ Sets how long ZGSLD waits for the X server to become ready.
 
 Example:
 
-```ini
+```toml
 [x11]
 startup_timeout_seconds = 10
 ```
@@ -306,11 +318,11 @@ startup_timeout_seconds = 10
 Sets the VT used to launch X11 sessions.
 
 - Default: unset
-- Valid values: empty or a VT number such as `7`
+- Valid values: a VT number such as `7`
 
 Example:
 
-```ini
+```toml
 [x11]
 vt = 7
 ```

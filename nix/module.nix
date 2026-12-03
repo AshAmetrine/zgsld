@@ -12,31 +12,27 @@ let
 
   x11Command = lib.concatStringsSep " " ([ xserverBin ] ++ xserverArgs);
 
-  iniFmt = pkgs.formats.iniWithGlobalSection { };
+  tomlFmt = pkgs.formats.toml { };
 
   defaultConfig = {
-    globalSection = {
-      vt = cfg.vt;
+    vt.number = cfg.vt;
+    session = {
+      service_name = "zgsld";
     };
-    sections = {
-      session = {
-        service_name = "zgsld";
-      };
-      greeter = {
-        user = "greeter";
-        service_name = "zgsld-greeter";
-        session_type = cfg.greeter.sessionType;
-        command = cfg.greeter.command;
-      };
-    }
-    // lib.optionalAttrs x11Support {
-      x11.command = x11Command;
+    greeter = {
+      user = "greeter";
+      service_name = "zgsld-greeter";
+      session_type = cfg.greeter.sessionType;
+      command = cfg.greeter.command;
     };
+  }
+  // lib.optionalAttrs x11Support {
+    x11.command = x11Command;
   };
 
   finalConfig = lib.recursiveUpdate defaultConfig cfg.settings;
 
-  greeterUser = finalConfig.sections.greeter.user;
+  greeterUser = finalConfig.greeter.user;
 in
 {
   options.services.zgsld = {
@@ -51,10 +47,10 @@ in
     };
 
     settings = lib.mkOption {
-      type = iniFmt.type;
+      type = tomlFmt.type;
       default = { };
       description = ''
-        Additional INI settings merged into the generated `zgsld.ini`.
+        Additional TOML settings merged into the generated `zgsld.toml`.
       '';
     };
 
@@ -146,7 +142,7 @@ in
       conflicts = [ "getty@tty${toString cfg.vt}.service" ];
       serviceConfig = {
         Type = "idle";
-        ExecStart = "${lib.getExe cfg.package} --config ${iniFmt.generate "zgsld.ini" finalConfig}";
+        ExecStart = "${lib.getExe cfg.package} --config ${tomlFmt.generate "zgsld.toml" finalConfig}";
         Restart = "on-failure";
         RestartSec = "1s";
       };

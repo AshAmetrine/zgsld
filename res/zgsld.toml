@@ -1,0 +1,59 @@
+# VT handling mode for the greeter/session.
+# Valid values are "current", "unmanaged", or { number = 1 }.
+vt = "current"
+
+[session]
+# PAM service used for user authentication and session management
+service_name = "zgsld"
+
+# Desktop entries are searched in order. Omit this list for the platform defaults.
+# session_dirs = [
+#   { path = "/usr/share/wayland-sessions", kind = "wayland" },
+#   { path = "/usr/share/xsessions", kind = "x11" },
+#   { path = "/etc/zgsld/tty-sessions", kind = "tty" },
+# ]
+
+# Use "source_profile", "none", or { path = "/usr/local/bin/zgsld-session-wrapper" }.
+wrapper = "source_profile"
+
+# Command run as the session user after logout.
+# logout_command = "/usr/local/bin/session-cleanup"
+
+[autologin]
+# Autologin user
+# user = "alice"
+
+# Session backend used for autologin.
+# valid values: command, x11
+session_type = "command"
+
+# session command with optional args
+# command = "/usr/bin/sway"
+
+# Delay before autologin starts.
+# Any local input during the delay will spawn the greeter instead.
+timeout_seconds = 0
+
+[greeter]
+# The user the greeter is run as
+user = "greeter"
+
+# PAM service for starting a greeter session
+service_name = "zgsld-greeter"
+
+# Session backend used to run the greeter.
+# valid values: command, x11
+session_type = "command"
+
+# greeter command with optional args
+# command = "/usr/bin/zgsld-agetty-greeter"
+
+# Uncomment this section only when built with X11 support.
+# [x11]
+# X Server command
+# - can optionally include args
+# command = "/bin/X"
+
+# VT used for X11 sessions.
+# Omit to use the main vt setting.
+# vt = 7

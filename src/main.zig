@@ -4,7 +4,7 @@ const daemon = @import("daemon");
 const Config = daemon.Config;
 
 const clap = @import("clap");
-const zigini = @import("zigini");
+const toml = @import("toml");
 
 const log = std.log.scoped(.zgsld);
 
@@ -46,34 +46,25 @@ fn runDaemon(init: std.process.Init) !void {
         return;
     }
 
-    var conf_ini = zigini.Ini(Config).init(allocator);
-    defer conf_ini.deinit();
+    var parser = toml.Parser(Config).init(allocator);
+    defer parser.deinit();
+    parser.options.disallow_unknown_fields = true;
 
-    const config_path = res.args.config orelse "/etc/zgsld/zgsld.ini";
-    var config = conf_ini.readFileToStruct(
-        init.io,
-        config_path,
-        .{ .convert = convertIniValue },
-    ) catch |err| switch (err) {
+    const config_path = res.args.config orelse "/etc/zgsld/zgsld.toml";
+    const parsed = parser.parseFile(init.io, config_path) catch |err| switch (err) {
         error.FileNotFound => {
             log.err("Config file not found: {s}", .{config_path});
             return error.MissingConfig;
         },
         else => return err,
     };
+    defer parsed.deinit();
 
+    var config = parsed.value;
     if (res.args.vt) |vt| config.vt = try Config.Vt.parse(vt);
+    if (config.vt == .number and config.vt.number == 0) return error.InvalidTty;
 
     try daemon.run(.fromInit(&init), .{
         .config = config,
     });
-}
-
-fn convertIniValue(allocator: std.mem.Allocator, comptime T: type, value: []const u8) anyerror!T {
-    if (T == Config.Vt) return Config.Vt.parse(value);
-    if (T == Config.SessionConfig.Wrapper) {
-        if (std.mem.eql(u8, value, "source_profile")) return .source_profile;
-        return .{ .path = try allocator.dupeSentinel(u8, value, 0) };
-    }
-    return zigini.defaultConvertWithDelegate(allocator, T, value, convertIniValue);
 }

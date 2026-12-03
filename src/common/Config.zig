@@ -36,30 +36,36 @@ pub const GreeterConfig = struct {
     command: ?[]const u8 = null,
 };
 
+pub const SessionDir = struct {
+    path: []const u8,
+    kind: enum { wayland, x11, tty },
+};
+
 pub const SessionConfig = struct {
     /// PAM service used for user authentication and session management.
     service_name: [:0]const u8 = build_options.service_name,
 
-    /// Directory searched first for Wayland desktop sessions.
-    wayland_dir: []const u8 = share_dir ++ "wayland-sessions",
+    /// Directories searched in order for desktop sessions.
+    session_dirs: []const SessionDir = &.{
+        .{ .path = share_dir ++ "wayland-sessions", .kind = .wayland },
+        .{ .path = share_dir ++ "xsessions", .kind = .x11 },
+    },
 
-    /// Directory searched for desktop sessions requiring X11 support.
-    x11_dir: []const u8 = share_dir ++ "xsessions",
-
-    /// Use null to launch the session without a wrapper.
-    wrapper: ?Wrapper = .source_profile,
+    /// Use .none to launch the session without a wrapper.
+    wrapper: Wrapper = .source_profile,
 
     /// Command run as the session user after logout.
     logout_command: ?[:0]const u8 = null,
 
     pub fn validate(self: SessionConfig) error{ InvalidSessionWrapper, InvalidLogoutCommand }!void {
-        if (self.wrapper) |wrapper| try wrapper.validate();
+        try self.wrapper.validate();
         if (self.logout_command) |command| {
             if (std.mem.findScalar(u8, command, 0) != null) return error.InvalidLogoutCommand;
         }
     }
 
     pub const Wrapper = union(enum) {
+        none,
         source_profile,
         /// Absolute path to a wrapper executable. The wrapper receives the session argv.
         path: [:0]const u8,

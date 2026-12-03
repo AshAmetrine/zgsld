@@ -10,9 +10,9 @@
             .hash = "clap-0.12.0-oBajB4XpAQCF1WRKnD5KOKPsnwwT_NNdAJ7Ww3irYJac",
             .lazy = true,
         },
-        .zigini = .{
-            .url = "git+https://github.com/ashametrine/zigini#9d0a918c4d2f55bac05ddc9524fcaed7c2279d6c",
-            .hash = "zigini-0.6.0-BSkB7UtYAADFPMY2JFpY0cb2ozdua0J4nARLZguCzrA8",
+        .toml = .{
+            .url = "https://github.com/sam701/zig-toml/archive/9a208ed4793f7eed243194aa8e189265dd9e8f74.tar.gz",
+            .hash = "toml-0.3.0-bV14BZeoAQAoEGgc6JzRDesbSETw5kcVEABQdwZzha8J",
             .lazy = true,
         },
 

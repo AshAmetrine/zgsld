@@ -86,7 +86,7 @@ sudo pw useradd greeter -d /nonexistent -s /usr/sbin/nologin
 
 ```sh
 sudo mkdir -p /etc/zgsld /etc/pam.d
-sudo cp res/zgsld.ini /etc/zgsld/zgsld.ini
+sudo cp res/zgsld.toml /etc/zgsld/zgsld.toml
 sudo cp res/pam.d/zgsld /etc/pam.d/zgsld
 sudo cp res/pam.d/zgsld-greeter /etc/pam.d/zgsld-greeter
 ```
@@ -95,10 +95,10 @@ Then **install the appropriate service file for your init system** from `res/ser
 
 ### Configuration
 
-The default config file path is `/etc/zgsld/zgsld.ini`.
+The default config file path is `/etc/zgsld/zgsld.toml`.
 Set `command` in the `[greeter]` section to your greeter executable.
 
-See [`res/zgsld.ini`](res/zgsld.ini) for the available sections and settings.
+See [`res/zgsld.toml`](res/zgsld.toml) for the available sections and settings.
 
 ## Using the library
 

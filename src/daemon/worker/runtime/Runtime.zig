@@ -23,7 +23,7 @@ io: std.Io,
 worker_conn: *Connection,
 env_map: *const std.process.Environ.Map,
 auth: *Auth,
-session_wrapper: ?Config.SessionConfig.Wrapper,
+session_wrapper: Config.SessionConfig.Wrapper,
 logout_command: ?[:0]const u8 = null,
 vt: Vt,
 greeter_vt: ?u8 = null,
@@ -229,7 +229,8 @@ pub fn wrapArgv(
 ) !Argv {
     const load_profiles = "load_profiles() { ";
     const exec_argv = ":; }; load_profiles; exec \"$@\"";
-    const prefix: []const ?[*:0]const u8 = if (self.session_wrapper) |wrapper| switch (wrapper) {
+    const prefix: []const ?[*:0]const u8 = switch (self.session_wrapper) {
+        .none => &.{},
         .path => |path| &.{path.ptr},
         .source_profile => &.{
             "/bin/sh",
@@ -240,7 +241,7 @@ pub fn wrapArgv(
                 load_profiles ++ source_profiles ++ exec_argv,
             "/bin/sh",
         },
-    } else &.{};
+    };
     const result = try arena.allocSentinel(?[*:0]const u8, prefix.len + info.argv.len, null);
     @memcpy(result[0..prefix.len], prefix);
     for (info.argv, result[prefix.len..]) |arg, *ptr| ptr.* = try arena.dupeSentinel(u8, arg, 0);
@@ -255,13 +256,14 @@ pub fn shellArgv(
 ) ![4:null]?[*:0]const u8 {
     // Keep profile variables in scope when the shell evaluates the command.
     const path: ?[:0]const u8, const profiles: []const u8 =
-        if (self.session_wrapper) |wrapper| switch (wrapper) {
+        switch (self.session_wrapper) {
+            .none => .{ null, "" },
             .path => |path| .{ path, "" },
             .source_profile => .{
                 null,
                 if (session_type == .x11) source_x11_profiles else source_profiles,
             },
-        } else .{ null, "" };
+        };
     const script = try std.mem.concatWithSentinel(arena, u8, &.{ profiles, "exec ", command }, 0);
     if (path) |wrapper| return .{ wrapper.ptr, "/bin/sh", "-c", script.ptr };
     return .{ "/bin/sh", "-c", script.ptr, null };
