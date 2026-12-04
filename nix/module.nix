@@ -108,6 +108,7 @@ in
     ];
 
     services.displayManager.enable = lib.mkDefault true;
+    services.xserver.display = lib.mkIf x11Support null;
     services.xserver.displayManager.lightdm.enable = false;
     systemd.defaultUnit = "graphical.target";
     systemd.services."autovt@tty${toString cfg.vt}".enable = false;
