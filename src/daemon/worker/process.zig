@@ -15,11 +15,7 @@ pub fn spawn(opts: SpawnOpts) !std.process.Child {
     try opts.worker_config.validate(opts.worker_file.handle);
     var worker_envmap = try createWorkerEnv(opts);
     defer worker_envmap.deinit();
-    const extra_files: []const std.Io.File = switch (opts.worker_config.session) {
-        .greeter => |greeter| greeter.launch.inherit_files,
-        .user => |*file| @as(*const [1]std.Io.File, @ptrCast(file)),
-        .autologin => &.{},
-    };
+    const extra_files = opts.worker_config.session.inheritedFiles();
     var file_buf: [2]std.Io.File = undefined;
     var bfa: std.heap.BufferFirstAllocator = .init(std.mem.asBytes(&file_buf), opts.allocator);
     const allocator = bfa.allocator();

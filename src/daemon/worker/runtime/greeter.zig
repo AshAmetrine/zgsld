@@ -4,16 +4,8 @@ const WorkerConfig = @import("../WorkerConfig.zig");
 pub fn run(runtime: *const Runtime, worker_config: *WorkerConfig.Received) !void {
     const value = &worker_config.value;
     const settings = value.session.greeter;
-    const session_vt = runtime.resolveSessionVt(settings.info.session_type);
-    try runtime.beginAuth(.{
-        .username = settings.username,
-        .service_name = value.service_name,
-        .vt = session_vt,
-    });
-    defer {
-        runtime.worker_conn.beginCleanup() catch {};
-        runtime.auth.end();
-    }
+    try runtime.beginAuth(settings.username, value.service_name, settings.info.session_type);
+    defer runtime.endAuth();
 
     try runtime.runSession(.{
         .info = settings.info,

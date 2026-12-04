@@ -58,15 +58,12 @@ pub fn connect(self: *Endpoint, io: std.Io) !?*ipc.Connection {
     const result = self.vtable.connect(self, io);
     self.mutex.lockUncancelable(io);
     defer self.mutex.unlock(io);
-    const connection = result catch |err| {
-        if (self.state == .interrupted) return error.EndOfStream;
-        return err;
-    };
     if (self.state == .interrupted) {
         // Acceptance may succeed concurrently with listener interruption.
-        if (connection) |client| client.close(io);
+        if (result catch null) |client| client.close(io);
         return error.EndOfStream;
     }
+    const connection = try result;
     self.active = connection;
     return connection;
 }

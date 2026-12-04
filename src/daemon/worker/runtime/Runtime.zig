@@ -30,29 +30,32 @@ vt: Vt,
 greeter_vt: ?u8 = null,
 x11: X11Options,
 
-pub fn resolveSessionVt(self: *const Runtime, session_type: ipc.SessionType) Vt {
+fn resolveSessionVt(self: *const Runtime, session_type: ipc.SessionType) Vt {
     if (build_options.x11_support and session_type == .x11) {
         if (self.x11.vt) |number| return .{ .number = number };
     }
     return self.vt;
 }
 
-pub const AuthOptions = struct {
+pub fn beginAuth(
+    self: *const Runtime,
     username: [:0]const u8,
     service_name: [:0]const u8,
-    locale: ?[:0]const u8 = null,
-    vt: Vt,
-};
-
-pub fn beginAuth(self: *const Runtime, opts: AuthOptions) !void {
+    session_type: ipc.SessionType,
+) !void {
+    const vt = self.resolveSessionVt(session_type);
     var tty_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const tty_path = try opts.vt.resolveTtyDevicePath(self.io, &tty_buf);
+    const tty_path = try vt.resolveTtyDevicePath(self.io, &tty_buf);
     try self.auth.begin(.{
-        .username = opts.username,
-        .service_name = opts.service_name,
+        .username = username,
+        .service_name = service_name,
         .tty = tty_path,
-        .locale = opts.locale,
     });
+}
+
+pub fn endAuth(self: *const Runtime) void {
+    self.worker_conn.beginCleanup() catch {};
+    self.auth.end();
 }
 
 fn openAuthSession(

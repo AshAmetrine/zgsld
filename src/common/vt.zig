@@ -71,7 +71,7 @@ pub const Vt = union(enum) {
         if (number == 0) return error.InvalidTty;
         const tty_file = try self.openDevice(io, .read_write);
         defer tty_file.close(io);
-        try platform.waitActive(tty_file.handle, number);
+        try waitForActiveVt(tty_file.handle, number);
     }
 
     fn open(self: Vt, io: std.Io, mode: std.Io.Dir.OpenFileOptions.Mode) !std.Io.File {
@@ -92,26 +92,22 @@ pub const Vt = union(enum) {
         io: std.Io,
         buf: *[std.Io.Dir.max_path_bytes]u8,
     ) ![:0]const u8 {
-        switch (self) {
-            .number => |vt_num| {
-                if (platform.getTtyDevicePath(buf, vt_num)) |tty_path| {
-                    return tty_path;
-                } else |err| {
-                    log.warn("Failed to resolve configured tty device path: {s}", .{@errorName(err)});
-                }
+        const number: ?u8 = switch (self) {
+            .number => |number| number,
+            .current => queryCurrentTtyNumber(io) catch |err| current: {
+                log.warn("Failed to resolve current tty number: {s}", .{@errorName(err)});
+                break :current null;
             },
-            .current => {
-                if (queryCurrentTtyNumber(io)) |vt_num| {
-                    if (platform.getTtyDevicePath(buf, vt_num)) |tty_path| {
-                        return tty_path;
-                    } else |err| {
-                        log.warn("Failed to resolve current tty device path: {s}", .{@errorName(err)});
-                    }
-                } else |err| {
-                    log.warn("Failed to resolve current tty number: {s}", .{@errorName(err)});
-                }
-            },
-            .unmanaged => {},
+            .unmanaged => null,
+        };
+        if (number) |vt_num| {
+            if (platform.getTtyDevicePath(buf, vt_num)) |tty_path| {
+                return tty_path;
+            } else |err| {
+                log.warn("Failed to resolve tty device path for VT {d}: {s}", .{
+                    vt_num, @errorName(err),
+                });
+            }
         }
 
         if (getInheritedTtyDevicePath(buf)) |tty_path| {
@@ -198,6 +194,11 @@ pub const Vt = union(enum) {
         }
     };
 };
+
+pub fn waitForActiveVt(tty_fd: std.posix.fd_t, vt_num: u8) !void {
+    const wait_status = c.ioctl(tty_fd, c.VT_WAITACTIVE, @as(c_int, vt_num));
+    if (wait_status != 0) return error.FailedToWaitForActiveTty;
+}
 
 // https://codeberg.org/ziglang/zig/issues/37228
 fn tcgetattr(fd: std.posix.fd_t) std.posix.TermiosGetError!c.struct_termios {

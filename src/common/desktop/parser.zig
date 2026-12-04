@@ -89,22 +89,22 @@ fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader, path: []const u8)
 }
 
 fn parseValue(allocator: std.mem.Allocator, value: []const u8) ![]u8 {
-    const len = value.len - try countEscapes(value);
-    const buf = try allocator.alloc(u8, len);
+    const buf = try allocator.alloc(u8, value.len);
     errdefer allocator.free(buf);
 
-    var i: usize = 0;
-    for (buf) |*byte| {
-        if (value[i] == '\\') {
-            byte.* = try parseEscape(value[i + 1]);
-            i += 2;
-        } else {
-            byte.* = value[i];
-            i += 1;
-        }
+    var rest = value;
+    var written: usize = 0;
+    while (std.mem.cutScalar(u8, rest, '\\')) |parts| {
+        const plain, const escaped = parts;
+        if (escaped.len == 0) return error.InvalidEscape;
+        @memcpy(buf[written..][0..plain.len], plain);
+        written += plain.len;
+        buf[written] = try parseEscape(escaped[0]);
+        written += 1;
+        rest = escaped[1..];
     }
-    std.debug.assert(i == value.len);
-    return buf;
+    @memcpy(buf[written..][0..rest.len], rest);
+    return allocator.realloc(buf, written + rest.len);
 }
 
 fn parseExec(
@@ -226,17 +226,6 @@ fn expandExecArg(
     try arg.appendSlice(allocator, rest);
 }
 
-fn countEscapes(value: []const u8) !usize {
-    var count: usize = 0;
-    var rest = value;
-    while (std.mem.findScalar(u8, rest, '\\')) |index| {
-        if (index + 1 == rest.len) return error.InvalidEscape;
-        rest = rest[index + 2 ..];
-        count += 1;
-    }
-    return count;
-}
-
 fn parseEscape(c: u8) !u8 {
     return switch (c) {
         's' => ' ',
@@ -248,40 +237,10 @@ fn parseEscape(c: u8) !u8 {
     };
 }
 
-fn parseDesktopNames(allocator: std.mem.Allocator, value: []const u8) !?Entry.DesktopNames {
-    const len = try desktopNamesSize(value);
-    if (len == 0) return null;
+fn parseDesktopNames(allocator: std.mem.Allocator, input: []const u8) !?Entry.DesktopNames {
+    const output = try allocator.alloc(u8, input.len);
+    errdefer allocator.free(output);
 
-    const buf = try allocator.alloc(u8, len);
-    errdefer allocator.free(buf);
-    try formatDesktopNames(buf, value);
-    return .{ .value = buf };
-}
-
-fn desktopNamesSize(value: []const u8) !usize {
-    var len: usize = 0;
-    var i: usize = 0;
-    var separator = false;
-
-    while (i < value.len) : (i += 1) {
-        if (value[i] == ';') {
-            separator = len != 0;
-            continue;
-        }
-        if (value[i] == '\\') {
-            i += 1;
-            if (i == value.len) return error.InvalidEscape;
-        }
-        if (separator) {
-            len += 1;
-            separator = false;
-        }
-        len += 1;
-    }
-    return len;
-}
-
-fn formatDesktopNames(output: []u8, input: []const u8) !void {
     var i: usize = 0;
     var written: usize = 0;
     var separator = false;
@@ -295,7 +254,7 @@ fn formatDesktopNames(output: []u8, input: []const u8) !void {
         if (c == '\\') {
             i += 1;
             if (i == input.len) return error.InvalidEscape;
-            // Preserve escaped semicolons
+            // Preserve escaped semicolons.
             c = if (input[i] == ';') ';' else try parseEscape(input[i]);
         }
 
@@ -309,7 +268,11 @@ fn formatDesktopNames(output: []u8, input: []const u8) !void {
         output[written] = c;
         written += 1;
     }
-    std.debug.assert(written == output.len);
+    if (written == 0) {
+        allocator.free(output);
+        return null;
+    }
+    return .{ .value = try allocator.realloc(output, written) };
 }
 
 test "parses desktop entry fields" {

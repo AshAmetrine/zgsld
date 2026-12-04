@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = @import("c");
+const waitForActiveVt = @import("../vt.zig").waitForActiveVt;
 
 pub fn openVtControlDevice(io: std.Io) !std.Io.File {
     return std.Io.Dir.openFileAbsolute(io, "/dev/tty0", .{ .mode = .read_write });
@@ -18,12 +19,7 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
     const status = c.ioctl(console.handle, c.VT_SETACTIVATE, &setactivate);
     if (status != 0) return error.FailedToActivateTty;
 
-    try waitActive(console.handle, vt_num);
-}
-
-pub fn waitActive(tty_fd: std.posix.fd_t, vt_num: u8) !void {
-    const wait_status = c.ioctl(tty_fd, c.VT_WAITACTIVE, @as(c_int, vt_num));
-    if (wait_status != 0) return error.FailedToWaitForActiveTty;
+    try waitForActiveVt(console.handle, vt_num);
 }
 
 pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {

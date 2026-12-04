@@ -160,9 +160,11 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
     while (true) {
         var arena: std.heap.ArenaAllocator = .init(ipc.WipingAllocator.init(&ctx.allocator));
         defer arena.deinit();
-        const event = ctx.src.readEvent(ctx.io, arena.allocator()) catch |err| {
-            ctx.mutex.lockUncancelable(ctx.io);
-            defer ctx.mutex.unlock(ctx.io);
+        const read_result = ctx.src.readEvent(ctx.io, arena.allocator());
+
+        ctx.mutex.lockUncancelable(ctx.io);
+        defer ctx.mutex.unlock(ctx.io);
+        const event = read_result catch |err| {
             if (!ctx.stopping) ctx.failure = .{ .worker = switch (err) {
                 error.EndOfStream => error.WorkerError,
                 else => err,
@@ -170,8 +172,6 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
             return;
         };
 
-        ctx.mutex.lockUncancelable(ctx.io);
-        defer ctx.mutex.unlock(ctx.io);
         switch (event) {
             .auth_result => |result| ctx.authenticated = result.ok,
             .err, .login_cancelled => ctx.authenticated = false,

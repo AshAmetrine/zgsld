@@ -1,5 +1,5 @@
 const std = @import("std");
-const cbor = @import("zbor");
+const zbor = @import("zbor");
 const common = @import("common");
 const Config = common.Config;
 const ipc = @import("ipc");
@@ -24,6 +24,14 @@ pub const Session = union(enum(u8)) {
         launch: Endpoint.Launch,
     },
     autologin: Autologin,
+
+    pub fn inheritedFiles(self: *const Session) []const std.Io.File {
+        return switch (self.*) {
+            .user => |*file| @as(*const [1]std.Io.File, @ptrCast(file)),
+            .greeter => |settings| settings.launch.inherit_files,
+            .autologin => &.{},
+        };
+    }
 };
 
 pub const Autologin = struct {
@@ -80,32 +88,17 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
         if (x11.startup_timeout_seconds == 0) return error.InvalidX11StartupTimeout;
     } else if (self.x11 != null) return error.InvalidStartup;
     switch (self.session) {
-        .user => |file| {
-            if (file.handle < 3 or file.handle == worker_fd) {
-                return error.InvalidStartupFile;
-            }
-        },
+        .user => {},
         .greeter => |settings| {
             if (settings.username.len == 0 or std.mem.findScalar(u8, settings.username, 0) != null) {
                 return error.InvalidStartup;
             }
             try settings.info.validate(build_options.x11_support);
             for (settings.launch.environment) |variable| {
-                if (variable.name.len == 0 or
-                    std.mem.findAny(u8, variable.name, "=\x00") != null or
+                if (!std.process.Environ.Map.validateKeyForPut(variable.name) or
                     std.mem.findScalar(u8, variable.value, 0) != null)
                 {
                     return error.InvalidGreeterEnvironment;
-                }
-            }
-            for (settings.launch.inherit_files, 0..) |file, i| {
-                if (file.handle < 3 or file.handle == worker_fd) {
-                    return error.InvalidStartupFile;
-                }
-                for (settings.launch.inherit_files[0..i]) |previous| {
-                    if (file.handle == previous.handle) {
-                        return error.DuplicateStartupFile;
-                    }
                 }
             }
         },
@@ -114,6 +107,14 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
             if (std.mem.findScalar(u8, settings.username, 0) != null) return error.InvalidStartup;
             try settings.session.validate();
         },
+    }
+
+    const files = self.session.inheritedFiles();
+    for (files, 0..) |file, i| {
+        if (file.handle < 3 or file.handle == worker_fd) return error.InvalidStartupFile;
+        for (files[0..i]) |previous| {
+            if (file.handle == previous.handle) return error.DuplicateStartupFile;
+        }
     }
 }
 
@@ -139,11 +140,7 @@ pub const Received = struct {
     pub fn closeFiles(self: *Received, io: std.Io) void {
         if (!self.files_owned) return;
         self.files_owned = false;
-        switch (self.value.session) {
-            .user => |file| file.close(io),
-            .greeter => |settings| std.Io.File.closeMany(io, settings.launch.inherit_files),
-            .autologin => {},
-        }
+        std.Io.File.closeMany(io, self.value.session.inheritedFiles());
     }
 
     pub fn deinit(self: *Received, io: std.Io) void {
@@ -167,7 +164,7 @@ pub fn send(
         std.crypto.secureZero(u8, encoded.written());
         encoded.deinit();
     }
-    try cbor.stringify(self.*, .{}, &encoded.writer);
+    try zbor.stringify(self.*, .{}, &encoded.writer);
     const len = std.math.cast(u32, encoded.written().len) orelse return error.InvalidStartup;
     var header: [@sizeOf(u32)]u8 = undefined;
     std.mem.writeInt(u32, &header, len, .little);
@@ -203,23 +200,10 @@ pub fn receive(
         const count = try receiveSome(fd, buffer[0..@min(buffer.len, remaining)], cancelled);
         encoded.writer.advance(count);
     }
-    const bytes = encoded.written();
-    const item = try cbor.DataItem.new(bytes);
-    var end: usize = 0;
-    cbor.advance(bytes, &end) orelse return error.InvalidStartup;
-    if (end != bytes.len) return error.InvalidStartup;
-    result.value = try cbor.parse(WorkerConfig, item, .{
-        .allocator = result.arena.allocator(),
-        .duplicate_field_behavior = .Error,
-        .ignore_unknown_fields = false,
-    });
+    result.value = try ipc.cbor.decode(WorkerConfig, encoded.written(), result.arena.allocator());
     try result.value.validate(fd);
-    switch (result.value.session) {
-        .user => |file| try common.setCloseOnExec(file.handle),
-        .greeter => |settings| for (settings.launch.inherit_files) |file| {
-            try common.setCloseOnExec(file.handle);
-        },
-        .autologin => {},
+    for (result.value.session.inheritedFiles()) |file| {
+        try common.setCloseOnExec(file.handle);
     }
     result.files_owned = true;
     return result;

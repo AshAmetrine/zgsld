@@ -8,16 +8,8 @@ pub fn run(
     settings: WorkerConfig.Autologin,
 ) !void {
     const resolved = settings.session;
-    const session_vt = runtime.resolveSessionVt(resolved.info.session_type);
-    try runtime.beginAuth(.{
-        .username = settings.username,
-        .service_name = service_name,
-        .vt = session_vt,
-    });
-    defer {
-        runtime.worker_conn.beginCleanup() catch {};
-        runtime.auth.end();
-    }
+    try runtime.beginAuth(settings.username, service_name, resolved.info.session_type);
+    defer runtime.endAuth();
     switch (try runtime.auth.authorize()) {
         .success => {},
         .rejected => return error.AuthRejected,

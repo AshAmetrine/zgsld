@@ -31,12 +31,12 @@ pub const DispatchOptions = struct {
 /// Dispatches workers first, then the supplied greeter for an inherited socket,
 /// or the daemon. Without a greeter callback, normal startup always enters the daemon.
 pub fn dispatch(init: std.process.Init, opts: DispatchOptions) !void {
-    if (try worker.runtime.parseEnv(init.environ_map)) |worker_opts| {
+    if (try worker.runtime.parseWorkerFd(init.environ_map)) |worker_fd| {
         const run_worker = opts.worker orelse
-            return worker.runtime.run(init.gpa, init.io, init.environ_map, worker_opts, null);
+            return worker.runtime.run(.fromInit(&init), worker_fd, null);
         var execution: WorkerExecution = .{
             .process = .fromInit(&init),
-            .opts = worker_opts,
+            .worker_fd = worker_fd,
         };
         const requested: Worker = .{
             .context = &execution,
@@ -54,20 +54,14 @@ pub fn dispatch(init: std.process.Init, opts: DispatchOptions) !void {
 
 const WorkerExecution = struct {
     process: ProcessContext,
-    opts: worker.runtime.Options,
+    worker_fd: std.posix.fd_t,
     started: bool = false,
 
     fn run(ctx: *anyopaque, auth: ?*Auth) !void {
         const self: *WorkerExecution = @ptrCast(@alignCast(ctx));
         if (self.started) return error.WorkerAlreadyRun;
         self.started = true;
-        try worker.runtime.run(
-            self.process.gpa,
-            self.process.io,
-            self.process.environ_map,
-            self.opts,
-            auth,
-        );
+        try worker.runtime.run(self.process, self.worker_fd, auth);
     }
 };
 
