@@ -19,13 +19,14 @@ pub const SessionInfo = struct {
     argv: []const []const u8,
 
     pub fn validate(self: SessionInfo, x11_supported: bool) error{InvalidSession}!void {
+        if (self.session_type == .x11 and !x11_supported) return error.InvalidSession;
+        try validateArgv(self.argv);
+    }
+
+    pub fn validateArgv(argv: []const []const u8) error{InvalidSession}!void {
         // The profile wrapper's exec can interpret a leading '-' in argv[0] as an option.
-        if (self.argv.len == 0 or self.argv[0].len == 0 or self.argv[0][0] == '-' or
-            (self.session_type == .x11 and !x11_supported))
-        {
-            return error.InvalidSession;
-        }
-        for (self.argv) |arg| {
+        if (argv.len == 0 or argv[0].len == 0 or argv[0][0] == '-') return error.InvalidSession;
+        for (argv) |arg| {
             if (std.mem.findScalar(u8, arg, 0) != null) return error.InvalidSession;
         }
     }

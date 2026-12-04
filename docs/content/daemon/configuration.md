@@ -5,7 +5,7 @@ slug: /configuration
 # Configuration
 
 The default config file path is `/etc/zgsld/zgsld.toml`.
-Set `command` in the `[greeter]` section to your greeter executable.
+Set `command` in the `[greeter]` section to an array containing your greeter executable and its arguments.
 
 See [`res/zgsld.toml`](https://github.com/ashametrine/zgsld/blob/main/res/zgsld.toml) for the available sections and settings.
 
@@ -54,11 +54,11 @@ service_name = "zgsld-greeter"
 session_type = "command"
 
 # Greeter command with optional args
-command = "/usr/bin/zgsld-agetty-greeter"
+command = ["/usr/bin/zgsld-agetty-greeter"]
 
 # Uncomment these settings only when built with X11 support.
 # [x11]
-# command = "/bin/X"
+# command = ["/bin/X"]
 
 # Time to wait for the X server to become ready.
 # startup_timeout_seconds = 10
@@ -261,16 +261,16 @@ session_type = "command"
 
 #### `command`
 
-Sets the greeter command zgsld runs. This has to be set or zgsld has no greeter to display and will result in an error.
+Sets the greeter executable and its arguments. The stock daemon requires it.
 
 - Default: unset
-- Valid values: command string with optional args
+- Valid values: a nonempty array of strings
 
 Example:
 
 ```toml
 [greeter]
-command = "/usr/bin/zgsld-agetty-greeter"
+command = ["/usr/bin/zgsld-agetty-greeter"]
 ```
 
 ### `[x11]`
@@ -279,16 +279,17 @@ This section is only relevant if ZGSLD was built with X11 support, which is enab
 
 #### `command`
 
-Sets the X server command used for X11 sessions. Only applicable when zgsld is built with X11 support.
+Sets the X server executable and its arguments. ZGSLD appends the flags it
+needs for the display, authentication, and VT.
 
-- Default: `/bin/X`
-- Valid values: X server command with optional args
+- Default: `["/bin/X"]`
+- Valid values: a nonempty array of strings
 
 Example:
 
 ```toml
 [x11]
-command = "/bin/X"
+command = ["/bin/X"]
 ```
 
 #### `startup_timeout_seconds`

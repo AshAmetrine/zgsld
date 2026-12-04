@@ -10,7 +10,10 @@ let
   xserverBin = config.services.xserver.displayManager.xserverBin;
   xserverArgs = config.services.xserver.displayManager.xserverArgs;
 
-  x11Command = lib.concatStringsSep " " ([ xserverBin ] ++ xserverArgs);
+  # xserverArgs contains shell fragments such as "-nolisten tcp".
+  xserverWrapper = pkgs.writeShellScript "zgsld-xserver" ''
+    exec ${lib.escapeShellArg (toString xserverBin)} ${toString xserverArgs} "$@"
+  '';
 
   tomlFmt = pkgs.formats.toml { };
 
@@ -27,7 +30,7 @@ let
     };
   }
   // lib.optionalAttrs x11Support {
-    x11.command = x11Command;
+    x11.command = [ "${xserverWrapper}" ];
   };
 
   finalConfig = lib.recursiveUpdate defaultConfig cfg.settings;
@@ -73,10 +76,10 @@ in
 
     greeter = {
       command = lib.mkOption {
-        type = lib.types.nonEmptyStr;
-        example = "/run/current-system/sw/bin/zgsld-agetty-greeter";
+        type = lib.types.nonEmptyListOf lib.types.str;
+        example = [ "/run/current-system/sw/bin/zgsld-agetty-greeter" ];
         description = ''
-          Command executed as the greeter.
+          Greeter executable and arguments.
         '';
       };
 

@@ -44,13 +44,13 @@ service_name = "zgsld-greeter"
 session_type = "command"
 
 # greeter command with optional args
-# command = "/usr/bin/zgsld-agetty-greeter"
+# command = ["/usr/bin/zgsld-agetty-greeter"]
 
 # Uncomment this section only when built with X11 support.
 # [x11]
 # X Server command
 # - can optionally include args
-# command = "/bin/X"
+# command = ["/bin/X"]
 
 # VT used for X11 sessions.
 # Omit to use the main vt setting.

@@ -1,4 +1,5 @@
 const std = @import("std");
+const exec = @import("exec.zig");
 pub const DisplayPipe = @import("XServer/DisplayPipe.zig");
 const utils = @import("user.zig");
 const UserInfo = utils.UserInfo;
@@ -17,7 +18,7 @@ allocator: std.mem.Allocator,
 pub const Options = struct {
     io: std.Io,
     worker_conn: *Connection,
-    command: []const u8,
+    command: []const []const u8,
     startup_timeout_seconds: u32,
     envmap: *std.process.Environ.Map,
     vt: Vt,
@@ -56,12 +57,6 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
     else
         null;
 
-    const shell_cmd_z = try startup_allocator.printSentinel(
-        "exec {s} \"$@\"",
-        .{opts.command},
-        0,
-    );
-
     var ready = try DisplayPipe.init();
     defer ready.deinit(opts.io);
     var display_fd_buf: [16]u8 = undefined;
@@ -72,11 +67,7 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
         0,
     );
 
-    const argv = [_:null]?[*:0]const u8{
-        "/bin/sh",
-        "-c",
-        shell_cmd_z.ptr,
-        "zgsld-x11",
+    const flags = [_]?[*:0]const u8{
         "-auth",
         xauth_path_z.ptr,
         display.ptr,
@@ -84,6 +75,12 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
         display_fd.ptr,
         if (vt) |arg| arg.ptr else null,
     };
+    const argv = try exec.makeArgv(
+        startup_allocator,
+        &.{},
+        opts.command,
+        std.mem.sliceTo(&flags, null),
+    );
 
     const tty_file = try opts.vt.openDevice(opts.io, .read_write);
     defer tty_file.close(opts.io);
@@ -93,8 +90,7 @@ pub fn spawn(allocator: std.mem.Allocator, opts: Options) !XServer {
         tty.redirectStdinToTty(tty_file.handle) catch std.c._exit(1);
         if (tty_file.handle > 2) _ = std.c.close(tty_file.handle);
         utils.dropPrivileges(opts.user, opts.groups) catch std.c._exit(1);
-        _ = std.c.execve("/bin/sh", &argv, environ.slice.ptr);
-        std.c._exit(1);
+        exec.run(argv, environ);
     };
 
     ready.closeWriter(opts.io);

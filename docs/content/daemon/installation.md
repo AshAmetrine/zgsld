@@ -31,7 +31,7 @@ For NixOS, import the module and enable the service:
             enable = true;
             vt = 1;
             greeter = {
-              command = "/path/to/your-greeter";
+              command = [ "/path/to/your-greeter" ];
               sessionType = "command"; # or "x11"
             };
           };

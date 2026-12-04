@@ -1,5 +1,6 @@
 const std = @import("std");
 const ipc = @import("ipc");
+const exec = @import("exec.zig");
 const tty = @import("tty.zig");
 const env_mod = @import("env.zig");
 const build_options = @import("build_options");
@@ -101,13 +102,12 @@ fn openAuthSession(
     return session;
 }
 
-const Argv = [*:null]const ?[*:0]const u8;
+const Argv = exec.Argv;
 
 pub const SessionOptions = struct {
-    session_type: ipc.SessionType,
-    argv: Argv,
+    info: ipc.SessionInfo,
     class: SessionClass = .user,
-    env_map: ?*const std.process.Environ.Map = null,
+    env_map: ?*std.process.Environ.Map = null,
     /// Environment strings are borrowed; file handles are consumed on entry.
     launch: Endpoint.Launch = .{},
 };
@@ -115,10 +115,22 @@ pub const SessionOptions = struct {
 pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     var inherited_files = opts.launch.inherit_files;
     defer std.Io.File.closeMany(self.io, inherited_files);
-    if (!build_options.x11_support and opts.session_type == .x11) {
+    const session_type = opts.info.session_type;
+    if (!build_options.x11_support and session_type == .x11) {
         return error.X11UnsupportedBuild;
     }
-    const vt = self.resolveSessionVt(opts.session_type);
+    if (opts.env_map) |env| {
+        if (opts.class == .user and session_type == .x11 and !env.contains("XDG_SESSION_TYPE")) {
+            try env.put("XDG_SESSION_TYPE", "x11");
+        }
+    }
+
+    var arena = std.heap.ArenaAllocator.init(self.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const argv = try self.wrapArgv(allocator, opts.info);
+
+    const vt = self.resolveSessionVt(session_type);
     const tty_file = try vt.openSessionTty(self.io);
     defer if (tty_file.handle > 2) tty_file.close(self.io);
 
@@ -133,16 +145,13 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     // Worker dispatch metadata must not reach greeters, sessions, or the X server.
     _ = envmap.swapRemove("ZGSLD_WORKER_FD");
 
-    var arena = std.heap.ArenaAllocator.init(self.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
     const groups = try utils.getGroups(allocator, user_info);
 
     // Clear the terminal before starting a greeter/user session.
     tty_file.writeStreamingAll(self.io, "\x1b[2J\x1b[H") catch {};
 
     var xserver: if (build_options.x11_support) ?XServer else void =
-        if (build_options.x11_support and opts.session_type == .x11)
+        if (build_options.x11_support and session_type == .x11)
             try XServer.spawn(self.allocator, .{
                 .io = self.io,
                 .worker_conn = self.worker_conn,
@@ -182,11 +191,9 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
         _ = envmap.swapRemove("ZGSLD_WORKER_FD");
     }
     const session_environ = try envmap.createPosixBlock(allocator, .{});
-    const environ: std.process.Environ = .{ .block = session_environ };
     var child = try self.runSessionCommand(.{
-        .argv = opts.argv,
-        .path = environ.getPosix("PATH") orelse "/usr/bin:/bin",
-        .environ = session_environ.slice,
+        .argv = argv,
+        .environ = session_environ,
         .user_info = user_info,
         .groups = groups,
         .home_dir = home,
@@ -222,9 +229,9 @@ const source_profiles = "[ -f /etc/profile ] && . /etc/profile; " ++
 const source_x11_profiles = source_profiles ++ "[ -f /etc/xprofile ] && . /etc/xprofile; " ++
     "[ -f \"$HOME/.xprofile\" ] && . \"$HOME/.xprofile\"; ";
 
-pub fn wrapArgv(
+fn wrapArgv(
     self: *const Runtime,
-    arena: std.mem.Allocator,
+    allocator: std.mem.Allocator,
     info: ipc.SessionInfo,
 ) !Argv {
     const load_profiles = "load_profiles() { ";
@@ -242,31 +249,7 @@ pub fn wrapArgv(
             "/bin/sh",
         },
     };
-    const result = try arena.allocSentinel(?[*:0]const u8, prefix.len + info.argv.len, null);
-    @memcpy(result[0..prefix.len], prefix);
-    for (info.argv, result[prefix.len..]) |arg, *ptr| ptr.* = try arena.dupeSentinel(u8, arg, 0);
-    return result.ptr;
-}
-
-pub fn shellArgv(
-    self: *const Runtime,
-    arena: std.mem.Allocator,
-    session_type: ipc.SessionType,
-    command: []const u8,
-) ![4:null]?[*:0]const u8 {
-    // Keep profile variables in scope when the shell evaluates the command.
-    const path: ?[:0]const u8, const profiles: []const u8 =
-        switch (self.session_wrapper) {
-            .none => .{ null, "" },
-            .path => |path| .{ path, "" },
-            .source_profile => .{
-                null,
-                if (session_type == .x11) source_x11_profiles else source_profiles,
-            },
-        };
-    const script = try std.mem.concatWithSentinel(arena, u8, &.{ profiles, "exec ", command }, 0);
-    if (path) |wrapper| return .{ wrapper.ptr, "/bin/sh", "-c", script.ptr };
-    return .{ "/bin/sh", "-c", script.ptr, null };
+    return exec.makeArgv(allocator, prefix, info.argv, &.{});
 }
 
 fn runLogoutCommand(
@@ -298,11 +281,10 @@ fn runLogoutCommand(
 
 const SessionCommandOpts = struct {
     argv: Argv,
-    path: []const u8,
     user_info: UserInfo,
     groups: []const std.posix.gid_t,
     home_dir: [:0]const u8,
-    environ: [:null]const ?[*:0]const u8,
+    environ: std.process.Environ.PosixBlock,
     tty_file: std.Io.File,
     stderr: tty.StderrMode,
     inherit_files: []const std.Io.File = &.{},
@@ -322,32 +304,6 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
         }
         utils.dropPrivileges(opts.user_info, opts.groups) catch std.c._exit(1);
         if (std.c.chdir(opts.home_dir) != 0) std.c._exit(1);
-        execSession(opts.argv, opts.environ, opts.path);
+        exec.run(opts.argv, opts.environ);
     };
-}
-
-fn execSession(
-    argv: Argv,
-    environ: [:null]const ?[*:0]const u8,
-    path: []const u8,
-) noreturn {
-    const executable = std.mem.span(argv[0].?);
-    if (std.mem.findScalar(u8, executable, '/') != null) {
-        _ = std.c.execve(executable.ptr, argv, environ.ptr);
-        std.c._exit(1);
-    }
-    var buffer: [std.posix.PATH_MAX]u8 = undefined;
-    var dirs = std.mem.splitScalar(u8, path, ':');
-    while (dirs.next()) |dir| {
-        const candidate = if (dir.len == 0)
-            executable
-        else
-            std.mem.printSentinel(&buffer, "{s}/{s}", .{ dir, executable }, 0) catch continue;
-        const rc = std.c.execve(candidate.ptr, argv, environ.ptr);
-        switch (std.c.errno(rc)) {
-            .NOENT, .NOTDIR, .ACCES, .NAMETOOLONG => {},
-            else => break,
-        }
-    }
-    std.c._exit(1);
 }

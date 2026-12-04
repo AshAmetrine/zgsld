@@ -47,7 +47,7 @@ For NixOS, import the module and enable the service:
             enable = true;
             vt = 1;
             greeter = {
-              command = "/path/to/your-greeter";
+              command = [ "/path/to/your-greeter" ];
               sessionType = "command"; # or "x11"
             };
           };
@@ -96,7 +96,7 @@ Then **install the appropriate service file for your init system** from `res/ser
 ### Configuration
 
 The default config file path is `/etc/zgsld/zgsld.toml`.
-Set `command` in the `[greeter]` section to your greeter executable.
+Set `command` in the `[greeter]` section to an array containing your greeter executable and its arguments.
 
 See [`res/zgsld.toml`](res/zgsld.toml) for the available sections and settings.
 

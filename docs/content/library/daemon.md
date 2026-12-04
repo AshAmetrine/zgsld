@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !void {
 fn daemonMain(init: std.process.Init) !void {
     try zgsld.run(.fromInit(&init), .{
         .config = .{
-            .greeter = .{ .command = "path/to/greeter" },
+            .greeter = .{ .command = &.{"/path/to/greeter"} },
         },
     });
 }

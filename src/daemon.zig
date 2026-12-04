@@ -207,8 +207,10 @@ fn spawnWorker(
         .user => |socks| .{ .user = socks.child },
         .greeter => |launch| .{ .greeter = .{
             .username = config.greeter.user,
-            .command = config.greeter.command orelse return error.NullGreeterCmd,
-            .session_type = config.greeter.session_type,
+            .info = .{
+                .session_type = config.greeter.session_type,
+                .argv = config.greeter.command orelse return error.NullGreeterCmd,
+            },
             .launch = launch,
         } },
         .autologin => |autologin| .{ .autologin = autologin },

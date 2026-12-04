@@ -31,7 +31,11 @@ pub fn build(b: *std.Build) !void {
     const greeter_service_name = b.option([]const u8, "greeter_service_name", "PAM service used to open a greeter session");
 
     const x11_support = b.option(bool, "x11", "Enable X11 session support") orelse true;
-    const x11_cmd = b.option([]const u8, "x11_cmd", "X server command (default: /bin/X)") orelse "/bin/X";
+    const x11_cmd: []const []const u8 = b.option(
+        []const []const u8,
+        "x11_cmd",
+        "X server executable and arguments (default: /bin/X)",
+    ) orelse &.{"/bin/X"};
 
     const build_options = b.addOptions();
     build_options.addOption(bool, "embed_daemon", embed_daemon);
@@ -53,7 +57,7 @@ pub fn build(b: *std.Build) !void {
         if (greeter_service_name) |name| try b.allocator.dupeSentinel(u8, name, 0) else null,
     );
     build_options.addOption(bool, "x11_support", x11_support);
-    build_options.addOption([]const u8, "x11_cmd", x11_cmd);
+    build_options.addOption([]const []const u8, "x11_cmd", x11_cmd);
     const build_options_mod = build_options.createModule();
 
     const translate_c = b.addTranslateC(.{

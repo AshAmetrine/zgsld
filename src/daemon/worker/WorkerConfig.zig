@@ -20,8 +20,7 @@ pub const Session = union(enum(u8)) {
     user: std.Io.File,
     greeter: struct {
         username: [:0]const u8,
-        command: []const u8,
-        session_type: ipc.SessionType,
+        info: ipc.SessionInfo,
         launch: Endpoint.Launch,
     },
     autologin: Autologin,
@@ -74,7 +73,7 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
     }
     if (build_options.x11_support) {
         const x11 = self.x11 orelse return error.InvalidStartup;
-        if (std.mem.findScalar(u8, x11.command, 0) != null) return error.InvalidStartup;
+        try ipc.SessionInfo.validateArgv(x11.command);
         if (x11.vt) |number| {
             if (number == 0) return error.InvalidTty;
         }
@@ -87,12 +86,10 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
             }
         },
         .greeter => |settings| {
-            if (settings.username.len == 0 or std.mem.findScalar(u8, settings.username, 0) != null or
-                std.mem.findScalar(u8, settings.command, 0) != null)
-            {
+            if (settings.username.len == 0 or std.mem.findScalar(u8, settings.username, 0) != null) {
                 return error.InvalidStartup;
             }
-            if (settings.command.len == 0) return error.NullGreeterCmd;
+            try settings.info.validate(build_options.x11_support);
             for (settings.launch.environment) |variable| {
                 if (variable.name.len == 0 or
                     std.mem.findAny(u8, variable.name, "=\x00") != null or

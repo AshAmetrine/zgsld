@@ -11,8 +11,8 @@ pub const Vt = @import("vt.zig").Vt;
 const share_dir = if (builtin.os.tag == .freebsd) "/usr/local/share/" else "/usr/share/";
 
 pub const X11Config = struct {
-    /// X server command, optionally with args.
-    command: []const u8 = build_options.x11_cmd,
+    /// X server executable and arguments.
+    command: []const []const u8 = build_options.x11_cmd,
 
     /// VT used for X11 sessions. `null` follows the main `vt` setting.
     vt: ?u8 = null,
@@ -33,7 +33,7 @@ pub const GreeterConfig = struct {
 
     /// Command used to launch the greeter.
     /// When using the embedded daemon, the greeter's executable path and arguments are appended.
-    command: ?[]const u8 = null,
+    command: ?[]const []const u8 = null,
 };
 
 pub const SessionDir = struct {
