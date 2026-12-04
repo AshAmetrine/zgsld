@@ -33,12 +33,10 @@ wrapper = "source_profile"
 # Autologin user
 # user = "alice"
 
-# Session backend used for autologin.
-# valid values: command, x11
-session_type = "command"
-
-# Session command with optional args
-# command = "/usr/bin/sway"
+# Desktop ID without the .desktop suffix
+# session = { desktop = "sway" }
+# Or run a custom command
+# session = { custom = { session_type = "command", argv = ["/usr/bin/sway"] } }
 
 # Delay before autologin starts.
 # Any local input during the delay will spawn the greeter instead.
@@ -181,32 +179,26 @@ Example:
 user = "alice"
 ```
 
-#### `session_type`
+#### `session`
 
-Controls how the autologin session is launched.
-
-- Default: `command`
-- Valid values: `command`, or `x11` when built with X11 support
-
-Example:
+Selects the autologin session. Use `desktop` with an ID from `session_dirs`,
+without the `.desktop` suffix. The directory determines the session type.
+If ZGSLD cannot resolve the ID, it starts the greeter.
 
 ```toml
 [autologin]
-session_type = "command"
+user = "alice"
+session = { desktop = "sway" }
 ```
 
-#### `command`
-
-Sets the session command run for autologin. This should usually point to the user's session or session wrapper.
-
-- Default: unset
-- Valid values: command string with optional args
-
-Example:
+Use `custom` to supply a session type and an argument array. The session type
+is `command` or, in builds with X11 support, `x11`. Put the executable first
+in `argv` and each argument in its own string.
 
 ```toml
 [autologin]
-command = "/usr/bin/sway"
+user = "alice"
+session = { custom = { session_type = "x11", argv = ["/usr/bin/startxfce4"] } }
 ```
 
 #### `timeout_seconds`

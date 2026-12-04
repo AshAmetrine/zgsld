@@ -23,12 +23,10 @@ wrapper = "source_profile"
 # Autologin user
 # user = "alice"
 
-# Session backend used for autologin.
-# valid values: command, x11
-session_type = "command"
-
-# session command with optional args
-# command = "/usr/bin/sway"
+# Desktop ID without the .desktop suffix
+# session = { desktop = "sway" }
+# Or run a custom command
+# session = { custom = { session_type = "command", argv = ["/usr/bin/sway"] } }
 
 # Delay before autologin starts.
 # Any local input during the delay will spawn the greeter instead.

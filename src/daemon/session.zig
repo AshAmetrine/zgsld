@@ -9,9 +9,15 @@ pub const Resolved = struct {
     info: ipc.SessionInfo,
     environment: ?[3]ipc.SessionEnvVar = null,
 
-    fn validate(self: Resolved) !void {
+    pub fn validate(self: Resolved) !void {
         try self.info.validate(build_options.x11_support);
+        if (self.environment) |environment| {
+            for (environment) |variable| try variable.validate();
+        }
+    }
 
+    fn validateForIpc(self: Resolved) !void {
+        try self.info.validate(build_options.x11_support);
         var discarding: std.Io.Writer.Discarding = .init(&.{});
         if (self.environment) |environment| {
             for (environment) |variable| {
@@ -74,7 +80,7 @@ pub const Cache = struct {
             },
             .custom => |info| {
                 const session: Resolved = .{ .info = info };
-                try session.validate();
+                try session.validateForIpc();
                 return session;
             },
         }
@@ -136,7 +142,7 @@ fn readDesktopSessions(
                     else => continue,
                 };
             const resolved = desktop.resolve(key);
-            resolved.validate() catch continue;
+            resolved.validateForIpc() catch continue;
             slot.value_ptr.* = resolved;
 
             const entry = desktop.entry;
@@ -155,6 +161,24 @@ fn readDesktopSessions(
 
 fn isSearchable(directory: Config.SessionDir) bool {
     return directory.path.len != 0 and (directory.kind != .x11 or build_options.x11_support);
+}
+
+pub fn resolve(
+    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    io: std.Io,
+    directories: []const Config.SessionDir,
+    request: ipc.SessionRequest,
+) !Resolved {
+    const resolved: Resolved = switch (request) {
+        .desktop => |id| desktop: {
+            const desktop = try findDesktop(gpa, arena, io, directories, id);
+            break :desktop desktop.resolve(id);
+        },
+        .custom => |info| .{ .info = info },
+    };
+    try resolved.validate();
+    return resolved;
 }
 
 fn findDesktop(

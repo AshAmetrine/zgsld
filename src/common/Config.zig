@@ -85,11 +85,8 @@ pub const AutologinConfig = struct {
     /// User account to autologin. Unset/empty disables autologin.
     user: ?[:0]const u8 = null,
 
-    /// Session backend used for autologin.
-    session_type: ipc.SessionType = .command,
-
-    /// Session command with optional args.
-    command: ?[]const u8 = null,
+    /// Session to launch automatically.
+    session: ?ipc.SessionRequest = null,
 
     /// Delay before autologin. 0 for immediate start.
     timeout_seconds: u64 = 0,

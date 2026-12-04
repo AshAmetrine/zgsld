@@ -5,6 +5,7 @@ const Config = common.Config;
 const ipc = @import("ipc");
 const build_options = @import("build_options");
 const Endpoint = @import("../Endpoint.zig");
+const Resolved = @import("../session.zig").Resolved;
 const WorkerConfig = @This();
 
 service_name: [:0]const u8,
@@ -23,21 +24,16 @@ pub const Session = union(enum(u8)) {
         session_type: ipc.SessionType,
         launch: Endpoint.Launch,
     },
-    autologin: struct {
-        username: [:0]const u8,
-        command: []const u8,
-        session_type: ipc.SessionType,
-    },
-
-    pub const Class = std.meta.Tag(@This());
+    autologin: Autologin,
 };
 
-pub fn init(
-    config: Config,
-    session_class: Session.Class,
-    ipc_file: ?std.Io.File,
-    launch: ?Endpoint.Launch,
-) !WorkerConfig {
+pub const Autologin = struct {
+    username: [:0]const u8,
+    session: Resolved,
+};
+
+pub fn init(config: Config, worker_session: Session) WorkerConfig {
+    const session_class = std.meta.activeTag(worker_session);
     const greeter_vt = if (build_options.x11_support and
         session_class != .greeter and config.greeter.session_type != .x11 and
         config.vt == .number and config.x11.vt != null and config.x11.vt != config.vt.number)
@@ -54,20 +50,7 @@ pub fn init(
         .greeter_vt = greeter_vt,
         .logout_command = if (session_class == .greeter) null else config.session.logout_command,
         .x11 = if (build_options.x11_support) config.x11 else null,
-        .session = switch (session_class) {
-            .user => .{ .user = ipc_file orelse return error.MissingIpcFd },
-            .greeter => .{ .greeter = .{
-                .username = config.greeter.user,
-                .command = config.greeter.command orelse return error.NullGreeterCmd,
-                .session_type = config.greeter.session_type,
-                .launch = launch orelse return error.MissingGreeterLaunch,
-            } },
-            .autologin => .{ .autologin = .{
-                .username = config.autologin.user orelse return error.NullAutologinUser,
-                .command = config.autologin.command orelse return error.NullAutologinCmd,
-                .session_type = config.autologin.session_type,
-            } },
-        },
+        .session = worker_session,
     };
 }
 
@@ -103,40 +86,36 @@ pub fn validate(self: *const WorkerConfig, worker_fd: std.posix.fd_t) !void {
                 return error.InvalidStartupFile;
             }
         },
-        inline .greeter, .autologin => |settings, tag| {
-            if (settings.username.len == 0) return if (tag == .autologin)
-                error.NullAutologinUser
-            else
-                error.InvalidStartup;
-            if (std.mem.findScalar(u8, settings.username, 0) != null or
+        .greeter => |settings| {
+            if (settings.username.len == 0 or std.mem.findScalar(u8, settings.username, 0) != null or
                 std.mem.findScalar(u8, settings.command, 0) != null)
             {
                 return error.InvalidStartup;
             }
-            if (settings.command.len == 0) return if (tag == .greeter)
-                error.NullGreeterCmd
-            else
-                error.NullAutologinCmd;
-            if (tag == .greeter) {
-                for (settings.launch.environment) |variable| {
-                    if (variable.name.len == 0 or
-                        std.mem.findAny(u8, variable.name, "=\x00") != null or
-                        std.mem.findScalar(u8, variable.value, 0) != null)
-                    {
-                        return error.InvalidGreeterEnvironment;
-                    }
+            if (settings.command.len == 0) return error.NullGreeterCmd;
+            for (settings.launch.environment) |variable| {
+                if (variable.name.len == 0 or
+                    std.mem.findAny(u8, variable.name, "=\x00") != null or
+                    std.mem.findScalar(u8, variable.value, 0) != null)
+                {
+                    return error.InvalidGreeterEnvironment;
                 }
-                for (settings.launch.inherit_files, 0..) |file, i| {
-                    if (file.handle < 3 or file.handle == worker_fd) {
-                        return error.InvalidStartupFile;
-                    }
-                    for (settings.launch.inherit_files[0..i]) |previous| {
-                        if (file.handle == previous.handle) {
-                            return error.DuplicateStartupFile;
-                        }
+            }
+            for (settings.launch.inherit_files, 0..) |file, i| {
+                if (file.handle < 3 or file.handle == worker_fd) {
+                    return error.InvalidStartupFile;
+                }
+                for (settings.launch.inherit_files[0..i]) |previous| {
+                    if (file.handle == previous.handle) {
+                        return error.DuplicateStartupFile;
                     }
                 }
             }
+        },
+        .autologin => |settings| {
+            if (settings.username.len == 0) return error.NullAutologinUser;
+            if (std.mem.findScalar(u8, settings.username, 0) != null) return error.InvalidStartup;
+            try settings.session.validate();
         },
     }
 }

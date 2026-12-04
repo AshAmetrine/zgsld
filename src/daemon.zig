@@ -11,6 +11,7 @@ const worker = @import("daemon/worker.zig");
 const WorkerConfig = @import("daemon/worker/WorkerConfig.zig");
 const Shutdown = @import("daemon/Shutdown.zig");
 const relay = @import("daemon/relay.zig");
+const session = @import("daemon/session.zig");
 const log = std.log.scoped(.zgsld);
 pub const Config = @import("common").Config;
 const build_options = @import("build_options");
@@ -111,11 +112,9 @@ fn runSessions(
     if (opts.config.switch_vt) try opts.config.vt.activate(process.io);
     try opts.config.vt.normalize(process.io);
 
-    if (shouldRunAutologin(opts.config)) {
-        if (Shutdown.shutdownRequested()) return;
-        try runAutologin(process, exe_path, opts.config, shutdown);
-        if (Shutdown.shutdownRequested()) return;
-    }
+    if (Shutdown.shutdownRequested()) return;
+    try runAutologin(process, exe_path, opts.config, shutdown);
+    if (Shutdown.shutdownRequested()) return;
 
     var default_endpoint = Endpoint.Zgsld.init(.{});
     defer default_endpoint.deinit(process.io);
@@ -128,10 +127,13 @@ fn runSessions(
         const session_worker = blk: {
             const launch = try endpoint.prepare(process.io);
             defer endpoint.close(process.io);
-            const greeter_worker = try spawnWorker(process, exe_path, opts.config, shutdown, .{
-                .session_class = .greeter,
-                .greeter_launch = launch,
-            });
+            const greeter_worker = try spawnWorker(
+                process,
+                exe_path,
+                opts.config,
+                shutdown,
+                .{ .greeter = launch },
+            );
             defer shutdown.stop(greeter_worker);
             shutdown.setEndpoint(.{ .interface = endpoint, .worker = greeter_worker });
             defer shutdown.setEndpoint(null);
@@ -153,11 +155,14 @@ fn runSessions(
                     .{ .capabilities = .{} },
                 );
                 defer worker_connection.interface.close(process.io);
-                const session = try spawnWorker(process, exe_path, opts.config, shutdown, .{
-                    .session_class = .user,
-                    .ipc_socks = session_socks,
-                });
-                errdefer shutdown.stop(session);
+                const user_worker = try spawnWorker(
+                    process,
+                    exe_path,
+                    opts.config,
+                    shutdown,
+                    .{ .user = session_socks },
+                );
+                errdefer shutdown.stop(user_worker);
 
                 switch (try relay.run(
                     process.io,
@@ -168,8 +173,8 @@ fn runSessions(
                     shutdown,
                     greeter_worker,
                 )) {
-                    .disconnected => shutdown.stop(session),
-                    .session_started => break :blk session,
+                    .disconnected => shutdown.stop(user_worker),
+                    .session_started => break :blk user_worker,
                 }
             }
         };
@@ -184,10 +189,10 @@ fn runSessions(
     }
 }
 
-const WorkerOptions = struct {
-    session_class: WorkerConfig.Session.Class,
-    ipc_socks: ?SocketPair = null,
-    greeter_launch: ?Endpoint.Launch = null,
+const WorkerOptions = union(enum) {
+    user: SocketPair,
+    greeter: Endpoint.Launch,
+    autologin: WorkerConfig.Autologin,
 };
 
 fn spawnWorker(
@@ -197,13 +202,17 @@ fn spawnWorker(
     shutdown: *Shutdown,
     opts: WorkerOptions,
 ) !*Shutdown.Worker {
-    defer if (opts.ipc_socks) |socks| socks.child.close(process.io);
-    const worker_config = try WorkerConfig.init(
-        config,
-        opts.session_class,
-        if (opts.ipc_socks) |socks| socks.child else null,
-        opts.greeter_launch,
-    );
+    defer if (opts == .user) opts.user.child.close(process.io);
+    const worker_config: WorkerConfig = .init(config, switch (opts) {
+        .user => |socks| .{ .user = socks.child },
+        .greeter => |launch| .{ .greeter = .{
+            .username = config.greeter.user,
+            .command = config.greeter.command orelse return error.NullGreeterCmd,
+            .session_type = config.greeter.session_type,
+            .launch = launch,
+        } },
+        .autologin => |autologin| .{ .autologin = autologin },
+    });
     const spawned = blk: {
         const sockets = try SocketPair.init();
         defer sockets.child.close(process.io);
@@ -223,7 +232,7 @@ fn spawnWorker(
         break :blk try shutdown.addWorker(
             proc,
             sockets.parent,
-            if (opts.ipc_socks) |socks| socks.parent else null,
+            if (opts == .user) opts.user.parent else null,
         );
     };
     errdefer shutdown.stop(spawned);
@@ -241,10 +250,37 @@ fn runAutologin(
     config: Config,
     shutdown: *Shutdown,
 ) !void {
+    const autologin = config.autologin;
+    const username = autologin.user orelse return;
+    if (username.len == 0) return;
+    if (!userExists(username)) {
+        log.warn("Autologin user not found: {s}; starting greeter", .{username});
+        return;
+    }
+    const target = autologin.session orelse {
+        log.warn("Autologin session is unset; starting greeter", .{});
+        return;
+    };
+
+    var arena: std.heap.ArenaAllocator = .init(process.gpa);
+    defer arena.deinit();
+    const resolved = session.resolve(
+        process.gpa,
+        arena.allocator(),
+        process.io,
+        config.session.session_dirs,
+        target,
+    ) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {
+            if (Shutdown.shutdownRequested()) return;
+            log.warn("Could not resolve autologin session: {s}; starting greeter", .{@errorName(err)});
+            return;
+        },
+    };
+
     if (!createAutologinMarker(process.io)) return;
     defer config.vt.normalize(process.io) catch {};
-
-    const autologin = config.autologin;
 
     if (autologin.timeout_seconds != 0) {
         const interrupted = waitAutologinCountdown(
@@ -266,10 +302,15 @@ fn runAutologin(
     if (Shutdown.shutdownRequested()) return;
 
     log.debug("Spawning Autologin worker...", .{});
-    const autologin_proc = try spawnWorker(process, exe_path, config, shutdown, .{
-        .session_class = .autologin,
-    });
+    const autologin_proc = try spawnWorker(
+        process,
+        exe_path,
+        config,
+        shutdown,
+        .{ .autologin = .{ .username = username, .session = resolved } },
+    );
     defer shutdown.stop(autologin_proc);
+    _ = arena.reset(.free_all);
 
     shutdown.waitChecked(autologin_proc) catch |err| {
         if (Shutdown.shutdownRequested()) return;
@@ -326,33 +367,6 @@ fn writeAutologinCountdown(io: std.Io, tty_file: *std.Io.File, remaining_seconds
 
 fn clearAutologinCountdown(io: std.Io, tty_file: *std.Io.File) void {
     tty_file.writeStreamingAll(io, "\r\x1b[K") catch return;
-}
-
-fn shouldRunAutologin(config: Config) bool {
-    const autologin = config.autologin;
-    const autologin_user = autologin.user orelse return false;
-    if (autologin_user.len == 0) return false;
-
-    if (!build_options.x11_support and autologin.session_type == .x11) {
-        log.warn("Autologin X11 session type requested, but zgsld was built without X11 support; starting greeter instead", .{});
-        return false;
-    }
-
-    if (!userExists(autologin_user)) {
-        log.warn("Autologin user not found: {s}; starting greeter instead", .{autologin_user});
-        return false;
-    }
-
-    const autologin_cmd = autologin.command orelse {
-        log.warn("Autologin command is unset; starting greeter instead", .{});
-        return false;
-    };
-    if (autologin_cmd.len == 0) {
-        log.warn("Autologin command is empty; starting greeter instead", .{});
-        return false;
-    }
-
-    return true;
 }
 
 fn userExists(user: [:0]const u8) bool {

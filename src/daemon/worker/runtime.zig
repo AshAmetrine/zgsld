@@ -90,11 +90,6 @@ fn runWorker(
             const file = worker_config.takeUserFile();
             try login.run(&runtime, .{ .service_name = service_name, .ipc_socket = file });
         },
-        .autologin => |settings| try autologin.run(&runtime, .{
-            .service_name = service_name,
-            .user = settings.username,
-            .session_type = settings.session_type,
-            .command = settings.command,
-        }),
+        .autologin => |settings| try autologin.run(&runtime, service_name, settings),
     }
 }

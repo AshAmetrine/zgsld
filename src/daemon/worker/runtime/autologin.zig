@@ -1,19 +1,18 @@
 const std = @import("std");
-const ipc = @import("ipc");
 const Runtime = @import("Runtime.zig");
+const WorkerConfig = @import("../WorkerConfig.zig");
 
-pub const RunOpts = struct {
+pub fn run(
+    runtime: *const Runtime,
     service_name: [:0]const u8,
-    user: [:0]const u8,
-    session_type: ipc.SessionType,
-    command: []const u8,
-};
-
-pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
-    const session_vt = runtime.resolveSessionVt(opts.session_type);
+    settings: WorkerConfig.Autologin,
+) !void {
+    const resolved = settings.session;
+    const session_type = resolved.info.session_type;
+    const session_vt = runtime.resolveSessionVt(session_type);
     try runtime.beginAuth(.{
-        .username = opts.user,
-        .service_name = opts.service_name,
+        .username = settings.username,
+        .service_name = service_name,
         .vt = session_vt,
     });
     defer {
@@ -28,15 +27,17 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
 
     var session_envmap = std.process.Environ.Map.init(runtime.allocator);
     defer session_envmap.deinit();
-    if (opts.session_type == .x11) {
+    if (resolved.environment) |environment| {
+        for (environment) |variable| try session_envmap.put(variable.key, variable.value);
+    } else if (session_type == .x11) {
         try session_envmap.put("XDG_SESSION_TYPE", "x11");
     }
+
     var arena = std.heap.ArenaAllocator.init(runtime.allocator);
     defer arena.deinit();
-    const argv = try runtime.shellArgv(arena.allocator(), opts.session_type, opts.command);
     try runtime.runSession(.{
-        .session_type = opts.session_type,
-        .argv = &argv,
+        .session_type = session_type,
+        .argv = try runtime.wrapArgv(arena.allocator(), resolved.info),
         .env_map = &session_envmap,
     });
 }
