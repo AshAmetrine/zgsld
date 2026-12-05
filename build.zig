@@ -8,7 +8,6 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const is_top_level = b.pkg_hash.len == 0;
     const embed_daemon = b.option(
         bool,
         "embed_daemon",
@@ -19,7 +18,7 @@ pub fn build(b: *std.Build) !void {
         "native_auth",
         "Enable the default OS authentication backend",
     ) orelse true;
-    if (is_top_level and embed_daemon) {
+    if (b.isRoot() and embed_daemon) {
         std.log.warn(
             "zgsld: -Dembed_daemon only affects the greeter module",
             .{},
@@ -190,7 +189,7 @@ pub fn build(b: *std.Build) !void {
     fmt_step.dependOn(&fmt_cmd.step);
 
     // ZGSLD CLI
-    if (!is_top_level) return;
+    if (!b.isRoot()) return;
 
     const clap = try b.dependencyLazy("clap", .{ .target = target, .optimize = optimize });
     const toml = try b.dependencyLazy("toml", .{ .target = target, .optimize = optimize });
