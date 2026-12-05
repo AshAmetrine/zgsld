@@ -33,6 +33,7 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "man",
         "src",
         "LICENSE",
         "README.md",

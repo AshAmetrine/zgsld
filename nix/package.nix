@@ -4,6 +4,7 @@
   zigPackage,
   autoPatchelfHook,
   linux-pam,
+  scdoc,
   versionCheckHook,
   x11Support ? true,
 }:
@@ -13,13 +14,17 @@ zigPackage {
   version = "0.1.0";
 
   src = lib.cleanSource ../.;
-  nativeBuildInputs = [ autoPatchelfHook ];
+  nativeBuildInputs = [
+    autoPatchelfHook
+    scdoc
+  ];
   buildInputs = [
     linux-pam
   ];
 
   zigBuildFlags = [
     "--release=safe"
+    "-Dman-pages=enabled"
     "-Dx11=${lib.boolToString x11Support}"
   ];
 

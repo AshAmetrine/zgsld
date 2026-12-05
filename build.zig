@@ -211,6 +211,26 @@ pub fn build(b: *std.Build) !void {
         }),
     });
 
+    const man_pages = b.option(
+        enum { auto, enabled, disabled },
+        "man-pages",
+        "Generate and install the man page (default: auto)",
+    ) orelse .auto;
+    if (man_pages != .disabled) {
+        if (b.findProgram(.{ .names = &.{"scdoc"} })) |program| {
+            const scdoc = b.addSystemCommand(&.{program});
+            scdoc.setStdIn(.{ .lazy_path = b.path("man/zgsld.8.scd") });
+            const man = b.addInstallFile(
+                scdoc.captureStdOut(.{ .basename = "zgsld.8" }),
+                "share/man/man8/zgsld.8",
+            );
+            b.getInstallStep().dependOn(&man.step);
+        } else if (man_pages == .enabled) {
+            const fail = b.addFail("scdoc is required when -Dman-pages=enabled");
+            b.getInstallStep().dependOn(&fail.step);
+        }
+    }
+
     b.installArtifact(exe);
 }
 

@@ -1,6 +1,6 @@
 # ZGSLD
 
-ZGSLD (Zig Greeter and Session Launcher Daemon) provides a daemon for launching greeters and user sessions, alongside a Zig library.
+ZGSLD (Zig Greeter and Session Launcher Daemon) is a display manager daemon that runs a configured greeter and starts the requested user session.
 
 The library includes modules for building greeters and custom daemons. Greeters can connect to an external daemon or embed the ZGSLD daemon in the same executable.
 
@@ -20,6 +20,7 @@ Choose a [greeter](docs/content/ecosystem.md#greeters) to run with ZGSLD.
 
 - libc
 - pam
+- scdoc (optional: man pages)
 
 ### Installation
 

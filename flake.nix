@@ -120,6 +120,7 @@
             nativeBuildInputs = with pkgs; [
               linux-pam
               nodejs_22
+              scdoc
             ];
           };
         }
