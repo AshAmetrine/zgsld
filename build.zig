@@ -197,6 +197,12 @@ pub fn build(b: *std.Build) !void {
     // ZGSLD CLI
     if (!b.isRoot()) return;
 
+    const man_pages = b.option(
+        enum { auto, enabled, disabled },
+        "man-pages",
+        "Generate and install the man page (default: auto)",
+    ) orelse .auto;
+
     const clap = try b.dependencyLazy("clap", .{ .target = target, .optimize = optimize });
     const toml = try b.dependencyLazy("toml", .{ .target = target, .optimize = optimize });
 
@@ -216,11 +222,6 @@ pub fn build(b: *std.Build) !void {
         }),
     });
 
-    const man_pages = b.option(
-        enum { auto, enabled, disabled },
-        "man-pages",
-        "Generate and install the man page (default: auto)",
-    ) orelse .auto;
     if (man_pages != .disabled) {
         if (b.findProgram(.{ .names = &.{"scdoc"} })) |program| {
             const scdoc = b.addSystemCommand(&.{program});
