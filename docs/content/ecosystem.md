@@ -1,14 +1,14 @@
 # Ecosystem
 
-If you find something that isn't listed, open an issue or a pull request! 
+If you find something that isn't listed, open an issue or a pull request!
 
 ## Greeters
 
-A list of known zgsld greeters to choose from. 
+A list of known zgsld greeters to choose from.
 
 ### [zgsld-agetty](https://github.com/ashametrine/zgsld-agetty)
 
-A small and simple terminal greeter for zgsld that mirrors the familiar `agetty` and `/bin/login` flow, but with support for starting a wider range of sessions, including Wayland and X11 sessions.
+A small and simple terminal greeter for [zgsld](https://github.com/AshAmetrine/zgsld) with a familiar login prompt based on `agetty` and `/bin/login`.
 
 ![](ecosystem/zgsld-agetty.png)
 
