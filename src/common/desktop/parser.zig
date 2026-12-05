@@ -306,3 +306,19 @@ test "parses desktop entry fields" {
     try std.testing.expectEqualStrings("test1;test2", names.next().?);
     try std.testing.expect(names.next() == null);
 }
+
+test "Exec preserves spaces in arguments" {
+    const content =
+        \\[Desktop Entry]
+        \\Name=Test Entry
+        \\Exec=/bin/test "two words" %c
+    ;
+
+    const allocator = std.testing.allocator;
+    var reader = std.Io.Reader.fixed(content);
+    var entry = try parse(allocator, &reader, "/demo.desktop");
+    defer entry.deinit(allocator);
+
+    const expected: []const []const u8 = &.{ "/bin/test", "two words", "Test Entry" };
+    try std.testing.expectEqualDeep(expected, entry.argv);
+}

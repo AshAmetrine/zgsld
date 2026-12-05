@@ -286,7 +286,7 @@ fn attachControllingTty(fd: std.posix.fd_t) !void {
     }
 }
 
-test "Parse valid VT strings" {
+test "Vt.parse accepts valid strings" {
     const num_vt = try Vt.parse("7");
     try std.testing.expect(num_vt == .number);
     try std.testing.expectEqual(7, num_vt.number);
@@ -296,4 +296,11 @@ test "Parse valid VT strings" {
 
     const unmanaged = try Vt.parse("unmanaged");
     try std.testing.expect(unmanaged == .unmanaged);
+}
+
+test "Vt.parse rejects invalid numbers" {
+    try std.testing.expectError(error.InvalidTty, Vt.parse("0"));
+    try std.testing.expectError(error.Overflow, Vt.parse("-1"));
+    try std.testing.expectError(error.Overflow, Vt.parse("256"));
+    try std.testing.expectError(error.InvalidCharacter, Vt.parse("abc"));
 }

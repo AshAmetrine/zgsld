@@ -159,3 +159,40 @@ fn reportInternalError(self: *Login, err: anyerror) !void {
     log.debug("Authentication internal error: {s}", .{@errorName(err)});
     try self.opts.connection.writeEvent(self.io, &.{ .err = .{ .code = .internal_error } });
 }
+
+test "login can retry after cancellation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const start_auth: ipc.Event = .{ .start_auth = .{ .user = "alice" } };
+    const prompt: ipc.Event = .{ .auth_prompt = .{ .message = "Password: ", .echo = false } };
+    const session: ipc.SessionRequest = .{
+        .custom = .{ .argv = &.{"/bin/true"}, .session_type = .command },
+    };
+    var conn = ipc.TestConnection.init(&.{
+        .expectRead(start_auth),
+        .expectWrite(prompt),
+        .expectRead(.login_cancel),
+        .expectWrite(.login_cancelled),
+        .expectRead(start_auth),
+        .expectWrite(prompt),
+        .expectRead(.{ .auth_response = "test-password" }),
+        .expectWrite(.{ .auth_result = .{ .ok = true } }),
+        .expectRead(.{ .start_session = session }),
+    });
+
+    var mock = Auth.Mock.init(allocator, .{});
+    defer mock.deinit();
+    var login: Login = undefined;
+    login.init(allocator, io, .{
+        .connection = &conn.interface,
+        .auth = mock.auth(),
+        .service_name = "",
+        .tty = "",
+    });
+    defer login.deinit();
+
+    var request = (try login.nextSession()).?;
+    defer request.env.deinit();
+    try std.testing.expectEqualDeep(session, request.session);
+    try conn.expectComplete();
+}

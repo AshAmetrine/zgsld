@@ -214,3 +214,45 @@ fn findDesktop(
     }
     return error.SessionNotFound;
 }
+
+test "first matching session directory wins" {
+    const io = std.testing.io;
+    var first = std.testing.tmpDir(.{});
+    defer first.cleanup();
+    var second = std.testing.tmpDir(.{});
+    defer second.cleanup();
+
+    try first.dir.writeFile(io, .{
+        .sub_path = "demo.desktop",
+        .data =
+        \\[Desktop Entry]
+        \\Name=First Desktop
+        \\Exec=/bin/first
+        ,
+    });
+    try second.dir.writeFile(io, .{
+        .sub_path = "demo.desktop",
+        .data =
+        \\[Desktop Entry]
+        \\Name=Second Desktop
+        \\Exec=/bin/second
+        ,
+    });
+
+    var first_path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var second_path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const directories = [_]Config.SessionDir{
+        .{ .path = first_path[0..try first.dir.realPath(io, &first_path)], .kind = .wayland },
+        .{ .path = second_path[0..try second.dir.realPath(io, &second_path)], .kind = .tty },
+    };
+    var cache = Cache.init(std.testing.allocator, &directories);
+    defer cache.deinit();
+
+    const sessions = try cache.list(io);
+    try std.testing.expectEqual(1, sessions.len);
+    try std.testing.expectEqualStrings("First Desktop", sessions[0].name);
+
+    const resolved = try cache.resolve(io, .{ .desktop = "demo" });
+    const expected_argv: []const []const u8 = &.{"/bin/first"};
+    try std.testing.expectEqualDeep(expected_argv, resolved.info.argv);
+}

@@ -170,8 +170,14 @@ pub fn build(b: *std.Build) !void {
     const test_step = b.step("test", "Run all tests.");
     const greeter_tests = b.addTest(.{ .name = "greeter", .root_module = greeter });
     const common_tests = b.addTest(.{ .name = "common", .root_module = common });
+    const ipc_tests = b.addTest(.{ .name = "ipc", .root_module = ipc_mod });
+    const daemon_tests = b.addTest(.{ .name = "daemon", .root_module = daemon });
+    const login_tests = b.addTest(.{ .name = "login", .root_module = login });
     test_step.dependOn(&b.addRunArtifact(greeter_tests).step);
     test_step.dependOn(&b.addRunArtifact(common_tests).step);
+    test_step.dependOn(&b.addRunArtifact(ipc_tests).step);
+    test_step.dependOn(&b.addRunArtifact(daemon_tests).step);
+    test_step.dependOn(&b.addRunArtifact(login_tests).step);
 
     const docs_obj = b.addObject(.{
         .name = "zgsld",

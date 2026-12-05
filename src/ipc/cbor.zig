@@ -93,3 +93,31 @@ fn validate(event: *const ipc.Event) !void {
         else => {},
     }
 }
+
+test "readRecord rejects truncated input" {
+    const records = [_]u8{
+        1, 0, 0, 0, 'a', // One-byte payload.
+        2, 0, 0, 0, 'b', 'c', // Two-byte payload.
+    };
+    var buffer: [2]u8 = undefined;
+    var reader: std.Io.Reader = .fixed(&records);
+
+    try std.testing.expectEqualStrings("a", try readRecord(&reader, &buffer));
+    try std.testing.expectEqualStrings("bc", try readRecord(&reader, &buffer));
+    try std.testing.expectError(error.EndOfStream, readRecord(&reader, &buffer));
+
+    reader = .fixed(&.{ 2, 0 }); // Truncated length prefix.
+    try std.testing.expectError(error.Malformed, readRecord(&reader, &buffer));
+
+    reader = .fixed(&.{ 2, 0, 0, 0, 'a' }); // Only one payload byte.
+    try std.testing.expectError(error.Malformed, readRecord(&reader, &buffer));
+}
+
+test "writeRecord writes nothing on EventTooLarge" {
+    var output: [8]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&output);
+    var encoded: [1]u8 = undefined;
+
+    try std.testing.expectError(error.EventTooLarge, writeRecord(&writer, @as(u8, 24), &encoded));
+    try std.testing.expectEqual(0, writer.buffered().len);
+}

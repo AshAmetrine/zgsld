@@ -16,6 +16,10 @@ const log = std.log.scoped(.zgsld);
 pub const Config = @import("common").Config;
 const build_options = @import("build_options");
 
+test {
+    _ = session;
+}
+
 pub const RunOptions = struct {
     /// Borrowed for the duration of run. The endpoint must remain at a stable address.
     endpoint: ?*Endpoint = null,

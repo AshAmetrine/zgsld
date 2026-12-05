@@ -6,6 +6,11 @@ const Auth = @import("auth");
 pub const cbor = @import("ipc/cbor.zig");
 pub const StreamConnection = @import("ipc/StreamConnection.zig");
 pub const WipingAllocator = @import("ipc/WipingAllocator.zig");
+pub const TestConnection = @import("ipc/TestConnection.zig");
+
+test {
+    _ = cbor;
+}
 
 /// Session backend used to launch a resolved session.
 pub const SessionType = enum(u8) {
@@ -210,3 +215,74 @@ pub const Connection = struct {
         self.vtable.close(self, io);
     }
 };
+
+test "writeSessionList terminates an empty list" {
+    var conn = TestConnection.init(&.{
+        .expectWrite(.session_list_end),
+    });
+
+    try conn.interface.writeSessionList(std.testing.io, &.{});
+    try conn.expectComplete();
+}
+
+test "writeSessionList sends entries in order" {
+    const sessions: []const DesktopSession = &.{
+        .{
+            .id = "test1",
+            .name = "Test 1",
+            .kind = .tty,
+        },
+        .{
+            .id = "test2",
+            .name = "Test 2",
+            .kind = .wayland,
+        },
+    };
+    var conn = TestConnection.init(&.{
+        .expectWrite(.{ .session_list_entry = sessions[0] }),
+        .expectWrite(.{ .session_list_entry = sessions[1] }),
+        .expectWrite(.session_list_end),
+    });
+
+    try conn.interface.writeSessionList(std.testing.io, sessions);
+    try conn.expectComplete();
+}
+
+test "writeSessionList skips oversized entries" {
+    const sessions: []const DesktopSession = &.{
+        .{
+            .id = "test1",
+            .name = "Test 1",
+            .kind = .tty,
+        },
+        .{
+            .id = "test2",
+            .name = "Test 2",
+            .kind = .wayland,
+        },
+    };
+    var conn = TestConnection.init(&.{
+        .failWrite(.{ .session_list_entry = sessions[0] }, error.EventTooLarge),
+        .expectWrite(.{ .session_list_entry = sessions[1] }),
+        .expectWrite(.session_list_end),
+    });
+
+    try conn.interface.writeSessionList(std.testing.io, sessions);
+    try conn.expectComplete();
+}
+
+test "writeSessionList returns WriteFailed" {
+    const test_session: DesktopSession = .{
+        .id = "test",
+        .name = "Test",
+        .kind = .tty,
+    };
+    var conn = TestConnection.init(&.{
+        .expectWrite(.{ .session_list_entry = test_session }),
+        .failWrite(.{ .session_list_entry = test_session }, error.WriteFailed),
+    });
+
+    const res = conn.interface.writeSessionList(std.testing.io, &.{ test_session, test_session });
+    try std.testing.expectError(error.WriteFailed, res);
+    try conn.expectComplete();
+}
