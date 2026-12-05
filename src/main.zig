@@ -36,14 +36,11 @@ fn runDaemon(init: std.process.Init) !void {
         return clap.helpToFile(init.io, .stderr(), clap.Help, &params, .{});
     }
     if (res.args.version != 0) {
-        var stderr_buf: [1024]u8 = undefined;
-        var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buf);
-        const stderr = &stderr_writer.interface;
-
-        try stderr.writeAll("zgsld " ++ build_options.version ++ "\n");
-        try stderr.print("features: x11={s}\n", .{if (build_options.x11_support) "yes" else "no"});
-        try stderr.flush();
-        return;
+        const version = std.fmt.comptimePrint("zgsld {s}\nfeatures: x11={s}\n", .{
+            build_options.version,
+            if (build_options.x11_support) "yes" else "no",
+        });
+        return std.Io.File.stderr().writeStreamingAll(init.io, version);
     }
 
     var parser = toml.Parser(Config).init(allocator);
