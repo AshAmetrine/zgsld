@@ -53,6 +53,16 @@ pub const DesktopSession = struct {
     icon: ?[]const u8 = null,
 };
 
+pub const SessionList = struct {
+    items: []const DesktopSession,
+    arena: std.heap.ArenaAllocator,
+
+    pub fn deinit(self: *SessionList) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+};
+
 /// Environment variable entry sent by the greeter before `start_session`.
 pub const SessionEnvVar = struct {
     key: []const u8,
@@ -185,6 +195,34 @@ pub const Connection = struct {
         return self.vtable.writeEvent(self, io, event);
     }
 
+    /// Lists desktop sessions. Requires an idle connection.
+    pub fn listSessions(self: *Connection, io: std.Io, allocator: std.mem.Allocator) !SessionList {
+        if (!self.capabilities.desktop_sessions) return error.DesktopSessionsUnsupported;
+        try self.writeEvent(io, &.list_sessions);
+
+        var arena_allocator: std.heap.ArenaAllocator = .init(allocator);
+        errdefer arena_allocator.deinit();
+        var event_arena: std.heap.ArenaAllocator = .init(allocator);
+        defer event_arena.deinit();
+
+        const arena = arena_allocator.allocator();
+        var sessions: std.ArrayList(DesktopSession) = .empty;
+        while (true) {
+            _ = event_arena.reset(.retain_capacity);
+            switch (try self.readEvent(io, event_arena.allocator())) {
+                .session_list_entry => |session| try sessions.append(arena, .{
+                    .id = try arena.dupe(u8, session.id),
+                    .name = try arena.dupe(u8, session.name),
+                    .kind = session.kind,
+                    .icon = if (session.icon) |icon| try arena.dupe(u8, icon) else null,
+                }),
+                .session_list_end => return .{ .items = sessions.items, .arena = arena_allocator },
+                .err => return error.SessionListFailed,
+                else => return error.UnexpectedEvent,
+            }
+        }
+    }
+
     /// Sends a session list, omitting entries that exceed the event size limit.
     pub fn writeSessionList(self: *Connection, io: std.Io, sessions: []const DesktopSession) !void {
         for (sessions) |session| {
@@ -215,6 +253,64 @@ pub const Connection = struct {
         self.vtable.close(self, io);
     }
 };
+
+test "listSessions collects entries in order" {
+    const entries: []const DesktopSession = &.{
+        .{ .id = "test1", .name = "Test 1", .kind = .wayland, .icon = "computer" },
+        .{ .id = "test2", .name = "Test 2", .kind = .tty },
+    };
+    var conn = TestConnection.init(&.{
+        .expectWrite(.list_sessions),
+        .expectRead(.{ .session_list_entry = entries[0] }),
+        .expectRead(.{ .session_list_entry = entries[1] }),
+        .expectRead(.session_list_end),
+    });
+    conn.interface.capabilities.desktop_sessions = true;
+
+    var sessions = try conn.interface.listSessions(std.testing.io, std.testing.allocator);
+    defer sessions.deinit();
+    try std.testing.expectEqualDeep(entries, sessions.items);
+    try std.testing.expect(entries[0].id.ptr != sessions.items[0].id.ptr);
+    try std.testing.expect(entries[0].name.ptr != sessions.items[0].name.ptr);
+    try std.testing.expect(entries[0].icon.?.ptr != sessions.items[0].icon.?.ptr);
+    try conn.expectComplete();
+}
+
+test "listSessions accepts an empty list" {
+    var conn = TestConnection.init(&.{
+        .expectWrite(.list_sessions),
+        .expectRead(.session_list_end),
+    });
+    conn.interface.capabilities.desktop_sessions = true;
+
+    var sessions = try conn.interface.listSessions(std.testing.io, std.testing.failing_allocator);
+    defer sessions.deinit();
+    try std.testing.expectEqual(0, sessions.items.len);
+    try conn.expectComplete();
+}
+
+test "listSessions requires desktop session support" {
+    var conn = TestConnection.init(&.{});
+    try std.testing.expectError(
+        error.DesktopSessionsUnsupported,
+        conn.interface.listSessions(std.testing.io, std.testing.allocator),
+    );
+}
+
+test "listSessions discards entries on daemon error" {
+    var conn = TestConnection.init(&.{
+        .expectWrite(.list_sessions),
+        .expectRead(.{ .session_list_entry = .{ .id = "test", .name = "Test", .kind = .tty } }),
+        .expectRead(.{ .err = .{ .code = .internal_error } }),
+    });
+    conn.interface.capabilities.desktop_sessions = true;
+
+    try std.testing.expectError(
+        error.SessionListFailed,
+        conn.interface.listSessions(std.testing.io, std.testing.allocator),
+    );
+    try conn.expectComplete();
+}
 
 test "writeSessionList terminates an empty list" {
     var conn = TestConnection.init(&.{
