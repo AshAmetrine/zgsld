@@ -19,7 +19,7 @@ pub const Options = struct {
     auth: *Auth,
     service_name: [:0]const u8,
     tty: [:0]const u8,
-    custom_commands: bool = true,
+    custom_sessions: ?ipc.Capabilities.Custom = .{ .x11 = build_options.x11_support },
     desktop_sessions: ?[]const ipc.DesktopSession = null,
 };
 
@@ -109,8 +109,8 @@ pub fn nextSession(self: *Login) !?Request {
                 if (!self.authenticated) return error.UnexpectedEvent;
                 const accepted = switch (request) {
                     .custom => |info| custom: {
-                        if (!self.opts.custom_commands) break :custom false;
-                        info.validate(build_options.x11_support) catch break :custom false;
+                        const capabilities = self.opts.custom_sessions orelse break :custom false;
+                        info.validate(capabilities.x11) catch break :custom false;
                         break :custom true;
                     },
                     .desktop => |id| for (self.opts.desktop_sessions orelse &.{}) |session| {

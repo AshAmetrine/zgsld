@@ -161,7 +161,11 @@ pub const Transport = struct {
 pub const Capabilities = struct {
     /// Supports listing desktop sessions and launching them by ID.
     desktop_sessions: bool = false,
-    custom_commands: bool = false,
+    custom_sessions: ?Custom = null,
+
+    pub const Custom = struct {
+        x11: bool = false,
+    };
 };
 
 /// An event channel shared by greeters and daemon endpoints.

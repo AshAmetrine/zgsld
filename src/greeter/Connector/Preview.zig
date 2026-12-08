@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const ipc = @import("ipc");
 const Mock = @import("auth").Mock;
 const Login = @import("login");
@@ -28,7 +29,7 @@ pub const Codecs = struct {
 pub const Options = struct {
     codecs: ?Codecs = null,
     preview: Scenario = .{},
-    capabilities: ipc.Capabilities = .{ .custom_commands = true },
+    capabilities: ipc.Capabilities = .{ .custom_sessions = .{ .x11 = build_options.x11_support } },
     desktop_sessions: []const ipc.DesktopSession = &.{},
 };
 
@@ -115,7 +116,7 @@ fn run(
         .auth = mock.auth(),
         .service_name = "",
         .tty = "",
-        .custom_commands = options.capabilities.custom_commands,
+        .custom_sessions = options.capabilities.custom_sessions,
         .desktop_sessions = if (options.capabilities.desktop_sessions) options.desktop_sessions else null,
     });
     defer login.deinit();
