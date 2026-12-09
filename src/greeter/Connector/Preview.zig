@@ -15,6 +15,7 @@ options: Options,
 client: Endpoint = undefined,
 server: Endpoint = undefined,
 thread: ?std.Thread = null,
+shutdown: std.Io.Event = .unset,
 
 pub const Step = Mock.Step;
 pub const ExpectedResponse = Mock.ExpectedResponse;
@@ -59,7 +60,9 @@ pub fn init(process: ProcessContext, opts: Options) Preview {
 
 pub fn deinit(self: *Preview) void {
     const thread = self.thread orelse return;
+    // Prevent a cancellation reply during shutdown.
     self.shutdownSockets();
+    self.shutdown.set(self.process.io);
     thread.join();
     self.client.socket.interface.close(self.process.io);
     self.server.socket.interface.close(self.process.io);
@@ -81,6 +84,7 @@ pub fn connect(self: *Preview) !*ipc.Connection {
         };
         self.client.init(io, fds.child, codecs.greeter, self.options.capabilities);
         self.server.init(io, fds.parent, codecs.daemon, .{});
+        self.shutdown.reset();
         self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{self});
     }
     return &self.client.socket.interface;
@@ -92,23 +96,23 @@ fn connectInterface(interface: *Connector, _: std.Io) !*ipc.Connection {
 }
 
 fn ipcThreadMain(self: *Preview) void {
-    const result = run(
-        self.process.gpa,
-        self.process.io,
-        &self.server.socket.interface,
-        self.options,
-    );
+    const result = self.run();
     self.shutdownSockets();
-    result catch |err| log.err("Preview failed: {s}", .{@errorName(err)});
+    result catch |err| {
+        if (self.shutdown.isSet()) return;
+        log.err("Preview failed: {s}", .{@errorName(err)});
+    };
 }
 
-fn run(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    connection: *ipc.Connection,
-    options: Options,
-) !void {
-    var mock = Mock.init(allocator, .{ .scenario = options.preview });
+fn run(self: *Preview) !void {
+    const allocator = self.process.gpa;
+    const io = self.process.io;
+    const connection = &self.server.socket.interface;
+    const options = self.options;
+    var mock = Mock.init(allocator, io, .{
+        .scenario = options.preview,
+        .shutdown = &self.shutdown,
+    });
     defer mock.deinit();
     var login: Login = undefined;
     login.init(allocator, io, .{
@@ -117,7 +121,10 @@ fn run(
         .service_name = "",
         .tty = "",
         .custom_sessions = options.capabilities.custom_sessions,
-        .desktop_sessions = if (options.capabilities.desktop_sessions) options.desktop_sessions else null,
+        .desktop_sessions = if (options.capabilities.desktop_sessions)
+            options.desktop_sessions
+        else
+            null,
     });
     defer login.deinit();
     var request = (login.nextSession() catch |err| switch (err) {

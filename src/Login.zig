@@ -180,7 +180,7 @@ test "login can retry after cancellation" {
         .expectRead(.{ .start_session = session }),
     });
 
-    var mock = Auth.Mock.init(allocator, .{});
+    var mock = Auth.Mock.init(allocator, io, .{});
     defer mock.deinit();
     var login: Login = undefined;
     login.init(allocator, io, .{

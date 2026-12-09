@@ -13,6 +13,7 @@ var connector = zgsld.Connector.Preview.init(.fromInit(&init), .{
     .preview = .{
         .authenticate_steps = &.{
             .challenge("Password: ", .expect("demo"), .{}),
+            .delay(1000),
         },
     },
 });

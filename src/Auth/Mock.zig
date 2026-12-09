@@ -11,20 +11,26 @@ interface: Auth = .{ .vtable = &.{
     .end = end,
 } },
 allocator: std.mem.Allocator,
+io: std.Io,
 username: ?[:0]u8 = null,
 scenario: Scenario,
+shutdown: ?*std.Io.Event = null,
 conv: ?Auth.Conversation = null,
 state: StepState = .{},
 
 pub const Options = struct {
     scenario: Scenario = .{},
+    /// Signal to interrupt any pending delay.
+    shutdown: ?*std.Io.Event = null,
 };
 
-/// Scenario data is borrowed until deinit.
-pub fn init(allocator: std.mem.Allocator, opts: Options) Mock {
+/// Scenario data and the shutdown event are borrowed until deinit.
+pub fn init(allocator: std.mem.Allocator, io: std.Io, opts: Options) Mock {
     return .{
         .allocator = allocator,
+        .io = io,
         .scenario = opts.scenario,
+        .shutdown = opts.shutdown,
     };
 }
 
@@ -53,7 +59,7 @@ fn authenticate(interface: *Auth) !Auth.Result {
 fn authorize(interface: *Auth) !Auth.Result {
     const self: *Mock = @fieldParentPtr("interface", interface);
     defer self.state.clear();
-    return authResult(runSteps(self.conv, self.scenario.post_auth_steps, &self.state));
+    return authResult(self.runSteps(self.scenario.post_auth_steps, &self.state));
 }
 
 fn authResult(result: anyerror!bool) !Auth.Result {
@@ -65,7 +71,7 @@ fn authResult(result: anyerror!bool) !Auth.Result {
 }
 
 fn runAuth(self: *Mock) !bool {
-    if (!try runSteps(self.conv, self.scenario.authenticate_steps, &self.state)) return false;
+    if (!try self.runSteps(self.scenario.authenticate_steps, &self.state)) return false;
     if (self.scenario.expected_user) |expected| {
         if (!std.mem.eql(u8, expected, self.username.?)) return false;
     }
@@ -83,8 +89,9 @@ fn openSession(interface: *Auth, opts: Auth.OpenSessionOptions) !Auth.SessionInf
 fn end(interface: *Auth) void {
     const self: *Mock = @fieldParentPtr("interface", interface);
     if (self.username) |username| self.allocator.free(username);
+    self.username = null;
+    self.conv = null;
     self.state.clear();
-    self.* = .init(self.allocator, .{ .scenario = self.scenario });
 }
 
 const password_auth_steps = [_]Step{
@@ -134,6 +141,7 @@ pub const ChallengeOptions = struct {
 
 pub const Step = union(enum) {
     internal_error: void,
+    delay_ms: u32,
     auth_message: Auth.Conversation.Message,
     auth_challenge: struct {
         request: Auth.Conversation.Prompt,
@@ -144,6 +152,10 @@ pub const Step = union(enum) {
         attempts: usize,
         steps: []const Step,
     },
+
+    pub fn delay(milliseconds: u32) Step {
+        return .{ .delay_ms = milliseconds };
+    }
 
     pub fn challenge(
         msg: []const u8,
@@ -205,12 +217,13 @@ const StepState = struct {
     }
 };
 
-fn runSteps(conv: ?Auth.Conversation, steps: []const Step, state: *StepState) !bool {
+fn runSteps(self: *const Mock, steps: []const Step, state: *StepState) !bool {
     for (steps) |step| switch (step) {
         .internal_error => return error.MockFailure,
-        .auth_message => |message| if (conv) |c| try c.message(c.ctx, message),
+        .delay_ms => |ms| try self.waitDelay(ms),
+        .auth_message => |message| if (self.conv) |c| try c.message(c.ctx, message),
         .auth_challenge => |challenge| {
-            const c = conv orelse return error.PromptNotExpected;
+            const c = self.conv orelse return error.PromptNotExpected;
             var buf: [event_buf_size]u8 = undefined;
             defer std.crypto.secureZero(u8, &buf);
             const response = try c.prompt(c.ctx, challenge.request, &buf);
@@ -234,7 +247,7 @@ fn runSteps(conv: ?Auth.Conversation, steps: []const Step, state: *StepState) !b
             for (0..retry.attempts) |attempt| {
                 var attempt_state = state.*;
                 defer std.crypto.secureZero(u8, &attempt_state.previous_response_buf);
-                if (try runSteps(conv, retry.steps, &attempt_state)) {
+                if (try self.runSteps(retry.steps, &attempt_state)) {
                     state.* = attempt_state;
                     break;
                 }
@@ -243,4 +256,22 @@ fn runSteps(conv: ?Auth.Conversation, steps: []const Step, state: *StepState) !b
         },
     };
     return true;
+}
+
+fn waitDelay(self: *const Mock, milliseconds: u32) error{AuthCancelled}!void {
+    if (milliseconds == 0) return;
+    const duration: std.Io.Duration = .fromMilliseconds(milliseconds);
+    const shutdown = self.shutdown orelse {
+        self.io.sleep(duration, .awake) catch return error.AuthCancelled;
+        return;
+    };
+    const deadline: std.Io.Clock.Timestamp = .fromNow(self.io, .{
+        .raw = duration,
+        .clock = .awake,
+    });
+    shutdown.waitTimeout(self.io, .{ .deadline = deadline }) catch |err| switch (err) {
+        error.Timeout => return,
+        error.Canceled => return error.AuthCancelled,
+    };
+    return error.AuthCancelled;
 }
