@@ -43,8 +43,11 @@ service_name = "zgsld-greeter"
 # valid values: command, x11
 session_type = "command"
 
-# greeter command with optional args
+# Greeter command with optional arguments
 # command = ["/usr/bin/zgsld-agetty-greeter"]
+
+# Optional wrapper for the greeter command
+# wrapper = ["/usr/local/bin/greeter-wrapper"]
 
 # Uncomment this section only when built with X11 support.
 # [x11]

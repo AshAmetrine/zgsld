@@ -32,8 +32,11 @@ pub const GreeterConfig = struct {
     session_type: ipc.SessionType = .command,
 
     /// Command used to launch the greeter.
-    /// When using the embedded daemon, the greeter's executable path and arguments are appended.
-    command: ?[]const []const u8 = null,
+    /// This is ignored for embedded daemons.
+    command: []const []const u8 = &.{},
+
+    /// Wrapper executable and arguments prepended to the greeter command.
+    wrapper: []const []const u8 = &.{},
 };
 
 pub const SessionDir = struct {

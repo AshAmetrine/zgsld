@@ -114,6 +114,15 @@ fn runSessions(
     try runAutologin(process, exe_path, opts.config, shutdown);
     if (Shutdown.shutdownRequested()) return;
 
+    const greeter = opts.config.greeter;
+    try ipc.SessionInfo.validateArgv(greeter.command);
+    const wrapped_argv = if (greeter.wrapper.len != 0)
+        try std.mem.concat(process.gpa, []const u8, &.{ greeter.wrapper, greeter.command })
+    else
+        null;
+    defer if (wrapped_argv) |argv| process.gpa.free(argv);
+    const greeter_argv = wrapped_argv orelse greeter.command;
+
     var default_endpoint = Endpoint.Zgsld.init(.{});
     defer default_endpoint.deinit(process.io);
     const endpoint = opts.endpoint orelse &default_endpoint.interface;
@@ -130,7 +139,7 @@ fn runSessions(
                 exe_path,
                 opts.config,
                 shutdown,
-                .{ .greeter = launch },
+                .{ .greeter = .{ .launch = launch, .argv = greeter_argv } },
             );
             defer shutdown.stop(greeter_worker);
             shutdown.setEndpoint(.{ .interface = endpoint, .worker = greeter_worker });
@@ -189,7 +198,10 @@ fn runSessions(
 
 const WorkerOptions = union(enum) {
     user: SocketPair,
-    greeter: Endpoint.Launch,
+    greeter: struct {
+        launch: Endpoint.Launch,
+        argv: []const []const u8,
+    },
     autologin: WorkerConfig.Autologin,
 };
 
@@ -203,13 +215,13 @@ fn spawnWorker(
     defer if (opts == .user) opts.user.child.close(process.io);
     const worker_config: WorkerConfig = .init(config, switch (opts) {
         .user => |socks| .{ .user = socks.child },
-        .greeter => |launch| .{ .greeter = .{
+        .greeter => |greeter| .{ .greeter = .{
             .username = config.greeter.user,
             .info = .{
                 .session_type = config.greeter.session_type,
-                .argv = config.greeter.command orelse return error.NullGreeterCmd,
+                .argv = greeter.argv,
             },
-            .launch = launch,
+            .launch = greeter.launch,
         } },
         .autologin => |autologin| .{ .autologin = autologin },
     });

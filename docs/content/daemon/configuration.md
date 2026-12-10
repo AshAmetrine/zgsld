@@ -53,8 +53,11 @@ service_name = "zgsld-greeter"
 # valid values: command, x11
 session_type = "command"
 
-# Greeter command with optional args
+# Greeter command with optional arguments
 command = ["/usr/bin/zgsld-agetty-greeter"]
+
+# Optional wrapper executable and arguments
+# wrapper = ["/usr/local/bin/greeter-wrapper"]
 
 # Uncomment these settings only when built with X11 support.
 # [x11]
@@ -261,7 +264,7 @@ session_type = "command"
 
 #### `command`
 
-Sets the greeter executable and its arguments. The stock daemon requires it.
+Sets the greeter executable and its arguments. An embedded daemon relaunches its own executable with its original arguments.
 
 - Default: unset
 - Valid values: a nonempty array of strings
@@ -271,6 +274,18 @@ Example:
 ```toml
 [greeter]
 command = ["/usr/bin/zgsld-agetty-greeter"]
+```
+
+#### `wrapper`
+
+The greeter executable and its arguments are appended to this array.
+An empty array launches the greeter directly.
+
+Example:
+
+```toml
+[greeter]
+wrapper = ["/usr/bin/zgsld-greeter-wrapper"]
 ```
 
 ### `[x11]`

@@ -20,7 +20,6 @@ pub fn run(process: ProcessContext, config: Config) !void {
 
     var command: std.ArrayList([]const u8) = .empty;
     defer command.deinit(process.gpa);
-    try command.appendSlice(process.gpa, zgsld_config.greeter.command orelse &.{});
     try command.append(process.gpa, self_exe_path);
     var args = process.args.iterate();
     _ = args.skip();
