@@ -4,6 +4,7 @@ const std = @import("std");
 const Auth = @import("auth");
 
 pub const cbor = @import("ipc/cbor.zig");
+pub const EventReader = @import("ipc/EventReader.zig");
 pub const StreamConnection = @import("ipc/StreamConnection.zig");
 pub const WipingAllocator = @import("ipc/WipingAllocator.zig");
 pub const TestConnection = @import("ipc/TestConnection.zig");
@@ -51,6 +52,24 @@ pub const DesktopSession = struct {
     name: []const u8,
     kind: Kind,
     icon: ?[]const u8 = null,
+
+    /// Creates a copy of the desktop session.
+    /// It's recommended to use an arena allocator.
+    pub fn clone(
+        self: DesktopSession,
+        allocator: std.mem.Allocator,
+    ) std.mem.Allocator.Error!DesktopSession {
+        const id = try allocator.dupe(u8, self.id);
+        errdefer allocator.free(id);
+        const name = try allocator.dupe(u8, self.name);
+        errdefer allocator.free(name);
+        return .{
+            .id = id,
+            .name = name,
+            .kind = self.kind,
+            .icon = if (self.icon) |icon| try allocator.dupe(u8, icon) else null,
+        };
+    }
 };
 
 pub const SessionList = struct {
@@ -214,12 +233,9 @@ pub const Connection = struct {
         while (true) {
             _ = event_arena.reset(.retain_capacity);
             switch (try self.readEvent(io, event_arena.allocator())) {
-                .session_list_entry => |session| try sessions.append(arena, .{
-                    .id = try arena.dupe(u8, session.id),
-                    .name = try arena.dupe(u8, session.name),
-                    .kind = session.kind,
-                    .icon = if (session.icon) |icon| try arena.dupe(u8, icon) else null,
-                }),
+                .session_list_entry => |session| {
+                    try sessions.append(arena, try session.clone(arena));
+                },
                 .session_list_end => return .{ .items = sessions.items, .arena = arena_allocator },
                 .err => return error.SessionListFailed,
                 else => return error.UnexpectedEvent,
