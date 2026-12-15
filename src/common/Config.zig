@@ -85,6 +85,11 @@ pub const SessionConfig = struct {
 };
 
 pub const AutologinConfig = struct {
+    pub const Mode = enum { daemon, greeter };
+
+    /// Where the autologin countdown runs.
+    mode: Mode = .daemon,
+
     /// User account to autologin. Unset/empty disables autologin.
     user: ?[:0]const u8 = null,
 
@@ -92,7 +97,7 @@ pub const AutologinConfig = struct {
     session: ?ipc.SessionRequest = null,
 
     /// Delay before autologin. 0 for immediate start.
-    timeout_seconds: u64 = 0,
+    timeout_seconds: u16 = 0,
 };
 
 /// VT handling policy for greeter/session startup.

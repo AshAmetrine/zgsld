@@ -23,6 +23,7 @@ files: [1]std.Io.File = undefined,
 pub const Options = struct {
     /// Capabilities advertised to the greeter. The daemon enforces its own policy.
     capabilities: ipc.Capabilities = .{
+        .autologin = true,
         .desktop_sessions = true,
         .custom_sessions = .{ .x11 = build_options.x11_support },
     },

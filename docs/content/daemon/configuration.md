@@ -38,8 +38,12 @@ wrapper = "source_profile"
 # Or run a custom command
 # session = { custom = { session_type = "command", argv = ["/usr/bin/sway"] } }
 
+# Where the autologin countdown runs.
+# Valid values are "daemon" and "greeter".
+mode = "daemon"
+
 # Delay before autologin starts.
-# Any local input during the delay will spawn the greeter instead.
+# In daemon mode, any local input during the delay starts the greeter instead.
 timeout_seconds = 0
 
 [greeter]
@@ -168,6 +172,24 @@ logout_command = "/usr/local/bin/session-cleanup"
 ```
 
 ### `[autologin]`
+#### `mode`
+
+Controls where the autologin countdown runs.
+
+- Default: `daemon`
+- Valid values: `daemon`, `greeter`
+
+In `daemon` mode, ZGSLD starts the session directly. With a positive timeout, it shows an interruptible countdown on the terminal first.
+
+In `greeter` mode, a supporting greeter displays the countdown and requests autologin for the configured account and session. A zero timeout still launches the greeter, which can request autologin as soon as it is ready.
+
+Example:
+
+```toml
+[autologin]
+mode = "greeter"
+```
+
 #### `user`
 
 Sets the account used for autologin. Omit it to disable autologin.
@@ -206,10 +228,12 @@ session = { custom = { session_type = "x11", argv = ["/usr/bin/startxfce4"] } }
 
 #### `timeout_seconds`
 
-Sets how long zgsld waits before launching autologin. Any local input during the delay cancels autologin and starts the greeter instead.
+Sets the delay before launching autologin. In `daemon` mode, any local input
+during the delay cancels autologin and starts the greeter instead. In `greeter`
+mode, the greeter handles the countdown and cancellation.
 
 - Default: `0`
-- Valid values: non-negative integer
+- Valid values: integers from `0` to `65535`
 
 Example:
 

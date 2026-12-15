@@ -123,6 +123,11 @@ pub const ErrorInfo = struct {
     };
 };
 
+pub const Autologin = struct {
+    user: [:0]const u8,
+    timeout_seconds: u16,
+};
+
 pub const Event = union(enum) {
     start_auth: struct {
         user: [:0]const u8,
@@ -141,6 +146,9 @@ pub const Event = union(enum) {
     list_sessions: void,
     session_list_entry: DesktopSession,
     session_list_end: void,
+    get_autologin: void,
+    autologin: ?Autologin,
+    start_autologin: void,
 };
 
 pub const Codec = struct {
@@ -178,6 +186,9 @@ pub const Transport = struct {
 
 /// Daemon features available to the greeter.
 pub const Capabilities = struct {
+    /// Supports asking the greeter to handle the autologin timeout.
+    autologin: bool = false,
+
     /// Supports listing desktop sessions and launching them by ID.
     desktop_sessions: bool = false,
     custom_sessions: ?Custom = null,

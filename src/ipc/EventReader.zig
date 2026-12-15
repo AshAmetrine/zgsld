@@ -109,12 +109,17 @@ fn copyPayloads(allocator: std.mem.Allocator, event: *ipc.Event) !void {
         },
         .err => |*info| info.message = try allocator.dupe(u8, info.message),
         .session_list_entry => |*session| session.* = try session.clone(allocator),
+        .autologin => |*info| if (info.*) |*value| {
+            value.user = try allocator.dupeSentinel(u8, value.user, 0);
+        },
         .auth_result,
         .login_cancel,
         .session_accepted,
         .login_cancelled,
         .list_sessions,
         .session_list_end,
+        .get_autologin,
+        .start_autologin,
         => {},
     }
 }

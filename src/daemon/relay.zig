@@ -3,6 +3,7 @@ const ipc = @import("ipc");
 const Shutdown = @import("Shutdown.zig");
 const Config = @import("common").Config;
 const session = @import("session.zig");
+const autologin = @import("autologin.zig");
 
 const ForwardIpcCtx = struct {
     io: std.Io,
@@ -43,7 +44,7 @@ const ForwardIpcCtx = struct {
     }
 };
 
-pub const Result = enum { disconnected, session_started };
+pub const Result = enum { disconnected, session_started, autologin };
 
 // All arguments are borrowed. Interrupt and join forwarding before returning.
 pub fn run(
@@ -54,7 +55,10 @@ pub fn run(
     worker_conn: *ipc.Connection,
     shutdown: *Shutdown,
     greeter_worker_proc: *Shutdown.Worker,
+    autologin_info: ?ipc.Autologin,
 ) !Result {
+    var autologin_state: enum { available, pending, unavailable } =
+        if (autologin_info != null) .available else .unavailable;
     var worker_to_greeter = ForwardIpcCtx{
         .io = io,
         .allocator = allocator,
@@ -97,7 +101,26 @@ pub fn run(
                     connection.writeSessionList(io, menu) catch break :client .disconnected;
                     continue;
                 },
+                .get_autologin => {
+                    if (autologin_state == .available) {
+                        autologin_state = if (autologin.createMarker(io)) .pending else .unavailable;
+                    }
+                    const info = if (autologin_state == .pending) autologin_info else null;
+                    connection.writeEvent(io, &.{ .autologin = info }) catch
+                        break :client .disconnected;
+                    continue;
+                },
+                .start_autologin => {
+                    if (autologin_state != .pending) {
+                        connection.writeEvent(io, &.{ .err = .{ .code = .invalid_request } }) catch
+                            break :client .disconnected;
+                        continue;
+                    }
+                    connection.writeEvent(io, &.session_accepted) catch {};
+                    break :client .autologin;
+                },
                 .start_auth, .login_cancel => {
+                    autologin_state = .unavailable;
                     worker_to_greeter.mutex.lockUncancelable(io);
                     worker_to_greeter.authenticated = false;
                     worker_to_greeter.mutex.unlock(io);
@@ -144,7 +167,7 @@ pub fn run(
     };
 
     if (Shutdown.shutdownRequested()) return error.Shutdown;
-    if (result == .session_started) return result;
+    if (result != .disconnected) return result;
     if (worker_to_greeter.failure) |failure| switch (failure) {
         .worker => |err| return err,
         .client => |err| if (err == error.OutOfMemory) return err,

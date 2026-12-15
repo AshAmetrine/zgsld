@@ -11,6 +11,7 @@ const worker = @import("daemon/worker.zig");
 const WorkerConfig = @import("daemon/worker/WorkerConfig.zig");
 const Shutdown = @import("daemon/Shutdown.zig");
 const relay = @import("daemon/relay.zig");
+const autologin = @import("daemon/autologin.zig");
 const session = @import("daemon/session.zig");
 const log = std.log.scoped(.zgsld);
 pub const Config = @import("common").Config;
@@ -111,7 +112,18 @@ fn runSessions(
     try opts.config.vt.normalize(process.io);
 
     if (Shutdown.shutdownRequested()) return;
-    try runAutologin(process, exe_path, opts.config, shutdown);
+    var autologin_arena: std.heap.ArenaAllocator = .init(process.gpa);
+    defer autologin_arena.deinit();
+    var autologin_session = try resolveAutologin(process, opts.config, autologin_arena.allocator());
+    if (opts.config.autologin.mode == .daemon) {
+        if (autologin_session) |settings| {
+            try runAutologin(process, exe_path, opts.config, shutdown, &autologin_arena, settings);
+        }
+        autologin_session = null;
+    }
+    if (autologin_session == null) {
+        _ = autologin_arena.reset(.free_all);
+    }
     if (Shutdown.shutdownRequested()) return;
 
     const greeter = opts.config.greeter;
@@ -131,7 +143,7 @@ fn runSessions(
         defer opts.config.vt.normalize(process.io) catch {};
         if (Shutdown.shutdownRequested()) return;
 
-        const session_worker = blk: {
+        const session_worker: ?*Shutdown.Worker = blk: {
             const launch = try endpoint.prepare(process.io);
             defer endpoint.close(process.io);
             const greeter_worker = try spawnWorker(
@@ -179,14 +191,43 @@ fn runSessions(
                     &worker_connection.interface,
                     shutdown,
                     greeter_worker,
+                    if (autologin_session) |settings| .{
+                        .user = settings.username,
+                        .timeout_seconds = opts.config.autologin.timeout_seconds,
+                    } else null,
                 )) {
                     .disconnected => shutdown.stop(user_worker),
                     .session_started => break :blk user_worker,
+                    .autologin => {
+                        shutdown.stop(user_worker);
+                        shutdown.requestStop(greeter_worker, 5);
+                        shutdown.waitChecked(greeter_worker) catch |err| switch (err) {
+                            error.WorkerError => {},
+                            else => return err,
+                        };
+                        break :blk null;
+                    },
                 }
             }
         };
-        defer shutdown.stop(session_worker);
-        shutdown.waitChecked(session_worker) catch |err| switch (err) {
+        defer autologin_session = null;
+        const user_worker = session_worker orelse {
+            if (Shutdown.shutdownRequested()) return;
+            runAutologinWorker(
+                process,
+                exe_path,
+                opts.config,
+                shutdown,
+                &autologin_arena,
+                autologin_session.?,
+            ) catch |err| {
+                log.warn("Could not start autologin: {s}; starting greeter", .{@errorName(err)});
+            };
+            continue;
+        };
+        _ = autologin_arena.reset(.free_all);
+        defer shutdown.stop(user_worker);
+        shutdown.waitChecked(user_worker) catch |err| switch (err) {
             error.WorkerError => {
                 if (Shutdown.shutdownRequested()) return;
                 log.err("Session worker failed; returning to greeter", .{});
@@ -223,7 +264,7 @@ fn spawnWorker(
             },
             .launch = greeter.launch,
         } },
-        .autologin => |autologin| .{ .autologin = autologin },
+        .autologin => |settings| .{ .autologin = settings },
     });
     const spawned = blk: {
         const sockets = try SocketPair.init();
@@ -256,49 +297,58 @@ fn spawnWorker(
     return spawned;
 }
 
-fn runAutologin(
+fn resolveAutologin(
     process: ProcessContext,
-    exe_path: []const u8,
     config: Config,
-    shutdown: *Shutdown,
-) !void {
-    const autologin = config.autologin;
-    const username = autologin.user orelse return;
-    if (username.len == 0) return;
+    arena: std.mem.Allocator,
+) !?WorkerConfig.Autologin {
+    const username = config.autologin.user orelse return null;
+    if (username.len == 0) return null;
     if (!userExists(username)) {
         log.warn("Autologin user not found: {s}; starting greeter", .{username});
-        return;
+        return null;
     }
-    const target = autologin.session orelse {
+    const target = config.autologin.session orelse {
         log.warn("Autologin session is unset; starting greeter", .{});
-        return;
+        return null;
     };
 
-    var arena: std.heap.ArenaAllocator = .init(process.gpa);
-    defer arena.deinit();
     const resolved = session.resolve(
         process.gpa,
-        arena.allocator(),
+        arena,
         process.io,
         config.session.session_dirs,
         target,
     ) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => {
-            if (Shutdown.shutdownRequested()) return;
-            log.warn("Could not resolve autologin session: {s}; starting greeter", .{@errorName(err)});
-            return;
+            if (Shutdown.shutdownRequested()) return null;
+            log.warn("Could not resolve autologin session: {s}; starting greeter", .{
+                @errorName(err),
+            });
+            return null;
         },
     };
 
-    if (!createAutologinMarker(process.io)) return;
+    return .{ .username = username, .session = resolved };
+}
+
+fn runAutologin(
+    process: ProcessContext,
+    exe_path: []const u8,
+    config: Config,
+    shutdown: *Shutdown,
+    arena: *std.heap.ArenaAllocator,
+    autologin_session: WorkerConfig.Autologin,
+) !void {
+    if (!autologin.createMarker(process.io)) return;
     defer config.vt.normalize(process.io) catch {};
 
-    if (autologin.timeout_seconds != 0) {
+    if (config.autologin.timeout_seconds != 0) {
         const interrupted = waitAutologinCountdown(
             process.io,
             config.vt,
-            autologin.timeout_seconds,
+            config.autologin.timeout_seconds,
         ) catch |err| {
             if (Shutdown.shutdownRequested()) return;
             log.warn("Failed to watch for autologin interruption: {s}", .{@errorName(err)});
@@ -311,18 +361,30 @@ fn runAutologin(
         }
     }
 
-    if (Shutdown.shutdownRequested()) return;
+    try runAutologinWorker(process, exe_path, config, shutdown, arena, autologin_session);
+}
 
-    log.debug("Spawning Autologin worker...", .{});
-    const autologin_proc = try spawnWorker(
-        process,
-        exe_path,
-        config,
-        shutdown,
-        .{ .autologin = .{ .username = username, .session = resolved } },
-    );
+fn runAutologinWorker(
+    process: ProcessContext,
+    exe_path: []const u8,
+    config: Config,
+    shutdown: *Shutdown,
+    arena: *std.heap.ArenaAllocator,
+    autologin_session: WorkerConfig.Autologin,
+) !void {
+    const autologin_proc = blk: {
+        defer _ = arena.reset(.free_all);
+        if (Shutdown.shutdownRequested()) return;
+        log.debug("Spawning Autologin worker...", .{});
+        break :blk try spawnWorker(
+            process,
+            exe_path,
+            config,
+            shutdown,
+            .{ .autologin = autologin_session },
+        );
+    };
     defer shutdown.stop(autologin_proc);
-    _ = arena.reset(.free_all);
 
     shutdown.waitChecked(autologin_proc) catch |err| {
         if (Shutdown.shutdownRequested()) return;
@@ -330,30 +392,7 @@ fn runAutologin(
     };
 }
 
-fn createAutologinMarker(io: std.Io) bool {
-    const path = switch (builtin.os.tag) {
-        .linux => "/run/zgsld-autologin",
-        .freebsd => "/var/run/zgsld-autologin",
-        else => unreachable,
-    };
-    const marker = std.Io.Dir.createFileAbsolute(io, path, .{
-        .exclusive = true,
-        .truncate = false,
-        .permissions = .fromMode(0o600),
-    }) catch |err| {
-        if (err != error.PathAlreadyExists) {
-            log.warn("Could not create autologin marker {s}: {s}; starting greeter", .{
-                path,
-                @errorName(err),
-            });
-        }
-        return false;
-    };
-    marker.close(io);
-    return true;
-}
-
-fn waitAutologinCountdown(io: std.Io, vt: Config.Vt, timeout_seconds: u64) !bool {
+fn waitAutologinCountdown(io: std.Io, vt: Config.Vt, timeout_seconds: u16) !bool {
     var watcher = try vt.watchInput(io);
     defer watcher.deinit(io);
     defer clearAutologinCountdown(io, &watcher.file);
@@ -367,7 +406,7 @@ fn waitAutologinCountdown(io: std.Io, vt: Config.Vt, timeout_seconds: u64) !bool
     return false;
 }
 
-fn writeAutologinCountdown(io: std.Io, tty_file: *std.Io.File, remaining_seconds: u64) void {
+fn writeAutologinCountdown(io: std.Io, tty_file: *std.Io.File, remaining_seconds: u16) void {
     var buf: [128]u8 = undefined;
     const msg = std.mem.print(
         &buf,
