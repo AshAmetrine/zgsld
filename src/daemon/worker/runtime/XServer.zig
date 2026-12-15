@@ -19,7 +19,7 @@ pub const Options = struct {
     io: std.Io,
     worker_conn: *Connection,
     command: []const []const u8,
-    startup_timeout_seconds: u32,
+    startup_timeout_seconds: u16,
     envmap: *std.process.Environ.Map,
     vt: Vt,
     user: UserInfo,

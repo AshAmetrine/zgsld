@@ -18,7 +18,7 @@ pub const X11Config = struct {
     vt: ?u8 = null,
 
     /// Timeout for Xorg startup
-    startup_timeout_seconds: u32 = 10,
+    startup_timeout_seconds: u16 = 10,
 };
 
 pub const GreeterConfig = struct {

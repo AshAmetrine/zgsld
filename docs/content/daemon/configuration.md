@@ -336,7 +336,7 @@ command = ["/bin/X"]
 Sets how long ZGSLD waits for the X server to become ready.
 
 - Default: `10`
-- Valid values: an integer greater than 0
+- Valid values: integers from `1` to `65535`
 
 Example:
 

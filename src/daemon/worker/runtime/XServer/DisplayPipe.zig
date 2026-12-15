@@ -36,7 +36,7 @@ pub fn wait(
     io: std.Io,
     worker_conn: *const Connection,
     display: u8,
-    timeout_seconds: u32,
+    timeout_seconds: u16,
 ) !void {
     std.debug.assert(self.write_file == null);
     const deadline = std.Io.Clock.awake.now(io).addDuration(.fromSeconds(timeout_seconds));
@@ -50,11 +50,10 @@ pub fn wait(
     };
     while (true) {
         if (signals.shutdownRequested()) return error.Shutdown;
-        const remaining = std.Io.Clock.awake.now(io).durationTo(deadline).toNanoseconds();
-        if (remaining <= 0) return error.XServerTimeout;
-        const remaining_ms = @divCeil(remaining, std.time.ns_per_ms);
-        const poll_timeout: c_int = @intCast(@min(std.math.maxInt(c_int), remaining_ms));
-        const rc = std.c.poll(&fds, fds.len, poll_timeout);
+        const now = std.Io.Clock.awake.now(io);
+        const remaining_ms = now.durationTo(deadline).toMilliseconds();
+        if (remaining_ms <= 0) return error.XServerTimeout;
+        const rc = std.c.poll(&fds, fds.len, @intCast(remaining_ms));
         if (rc < 0) {
             if (std.c.errno(rc) == .INTR) continue;
             return std.posix.unexpectedErrno(std.c.errno(rc));
