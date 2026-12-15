@@ -50,7 +50,8 @@ pub fn init(config: Config, worker_session: Session) WorkerConfig {
     return .{
         .service_name = switch (session_class) {
             .greeter => config.greeter.service_name orelse config.session.service_name,
-            .user, .autologin => config.session.service_name,
+            .autologin => config.autologin.service_name orelse config.session.service_name,
+            .user => config.session.service_name,
         },
         .session_wrapper = if (session_class == .greeter) .none else config.session.wrapper,
         .vt = config.vt,

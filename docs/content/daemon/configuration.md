@@ -226,6 +226,18 @@ user = "alice"
 session = { custom = { session_type = "x11", argv = ["/usr/bin/startxfce4"] } }
 ```
 
+#### `service_name`
+
+Selects the PAM service for autologin.
+When unset, it defaults to `[session].service_name`.
+
+Example:
+
+```toml
+[autologin]
+service_name = "zgsld-autologin"
+```
+
 #### `timeout_seconds`
 
 Sets the delay before launching autologin. In `daemon` mode, any local input
