@@ -66,9 +66,9 @@ Building from source requires Zig 0.17.0.
 **Build and install the `zgsld` executable:**
 
 ```sh
-zig build -Doptimize=ReleaseSafe
+zig build --release=safe
 
-sudo cp zig-out/bin/zgsld /usr/local/bin/zgsld
+sudo install -m 755 zig-out/bin/zgsld /usr/local/bin/zgsld
 ```
 
 Example config, PAM, and service files are available in `res/`.
