@@ -26,7 +26,7 @@ pub const GreeterConfig = struct {
     user: [:0]const u8 = build_options.greeter_user,
 
     /// PAM service used to start the greeter's session.
-    service_name: ?[:0]const u8 = build_options.greeter_service_name,
+    service_name: ?[:0]const u8 = null,
 
     /// Session backend used to run the greeter process.
     session_type: ipc.SessionType = .command,

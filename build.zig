@@ -27,7 +27,6 @@ pub fn build(b: *std.Build) !void {
 
     const service_name = b.option([]const u8, "service-name", "Set PAM service name") orelse "login";
     const greeter_user = b.option([]const u8, "greeter-user", "User that runs the greeter") orelse "greeter";
-    const greeter_service_name = b.option([]const u8, "greeter_service_name", "PAM service used to open a greeter session");
 
     const x11_support = b.option(bool, "x11", "Enable X11 session support") orelse true;
     const x11_cmd: []const []const u8 = b.option(
@@ -49,11 +48,6 @@ pub fn build(b: *std.Build) !void {
         [:0]const u8,
         "greeter_user",
         try b.allocator.dupeSentinel(u8, greeter_user, 0),
-    );
-    build_options.addOption(
-        ?[:0]const u8,
-        "greeter_service_name",
-        if (greeter_service_name) |name| try b.allocator.dupeSentinel(u8, name, 0) else null,
     );
     build_options.addOption(bool, "x11_support", x11_support);
     build_options.addOption([]const []const u8, "x11_cmd", x11_cmd);
