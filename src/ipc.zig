@@ -107,9 +107,7 @@ pub const AuthMessage = Auth.Conversation.Message;
 pub const AuthResponse = []const u8;
 
 /// Authentication result sent from zgsld to greeter.
-pub const AuthResult = struct {
-    ok: bool,
-};
+pub const AuthResult = enum { success, rejected };
 
 /// An error reported by ZGSLD to the greeter.
 pub const ErrorInfo = struct {

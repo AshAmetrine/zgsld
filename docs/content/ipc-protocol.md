@@ -65,8 +65,8 @@ The greeter sends `start_auth` to start authentication for the supplied username
 - `auth_result`
 
   When authentication has concluded, the result is passed through this event.
-  If `ok` is `true`, then the greeter can proceed with requesting a session.
-  Otherwise, the greeter can start another authentication attempt with `start_auth`.
+  On `success`, the greeter can proceed with requesting a session.
+  On `rejected`, the greeter can start another authentication attempt with `start_auth`.
 
 - `err`
 

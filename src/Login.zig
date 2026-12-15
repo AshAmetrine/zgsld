@@ -94,9 +94,8 @@ pub fn nextSession(self: *Login) !?Request {
                 if (!self.authenticated) self.endAttempt();
                 const reply: ipc.Event = switch (result) {
                     .cancelled => .login_cancelled,
-                    .success, .rejected => .{
-                        .auth_result = .{ .ok = self.authenticated },
-                    },
+                    .success => .{ .auth_result = .success },
+                    .rejected => .{ .auth_result = .rejected },
                 };
                 try self.opts.connection.writeEvent(self.io, &reply);
             },
@@ -176,7 +175,7 @@ test "login can retry after cancellation" {
         .expectRead(start_auth),
         .expectWrite(prompt),
         .expectRead(.{ .auth_response = "test-password" }),
-        .expectWrite(.{ .auth_result = .{ .ok = true } }),
+        .expectWrite(.{ .auth_result = .success }),
         .expectRead(.{ .start_session = session }),
     });
 

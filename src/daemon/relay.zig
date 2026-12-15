@@ -196,7 +196,7 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
         };
 
         switch (event) {
-            .auth_result => |result| ctx.authenticated = result.ok,
+            .auth_result => |result| ctx.authenticated = result == .success,
             .err, .login_cancelled => ctx.authenticated = false,
             else => {},
         }
