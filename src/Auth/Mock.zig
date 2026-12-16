@@ -14,12 +14,15 @@ allocator: std.mem.Allocator,
 io: std.Io,
 username: ?[:0]u8 = null,
 scenario: Scenario,
+noninteractive_result: ?Auth.Result = null,
 shutdown: ?*std.Io.Event = null,
 conv: ?Auth.Conversation = null,
 state: StepState = .{},
 
 pub const Options = struct {
     scenario: Scenario = .{},
+    /// Overrides the scenario for non-interactive attempts.
+    noninteractive_result: ?Auth.Result = null,
     /// Signal to interrupt any pending delay.
     shutdown: ?*std.Io.Event = null,
 };
@@ -30,6 +33,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, opts: Options) Mock {
         .allocator = allocator,
         .io = io,
         .scenario = opts.scenario,
+        .noninteractive_result = opts.noninteractive_result,
         .shutdown = opts.shutdown,
     };
 }
@@ -53,12 +57,16 @@ fn begin(interface: *Auth, opts: Auth.BeginOptions) !void {
 
 fn authenticate(interface: *Auth) !Auth.Result {
     const self: *Mock = @fieldParentPtr("interface", interface);
+    if (self.conv == null) {
+        if (self.noninteractive_result) |result| return result;
+    }
     return authResult(self.runAuth());
 }
 
 fn authorize(interface: *Auth) !Auth.Result {
     const self: *Mock = @fieldParentPtr("interface", interface);
     defer self.state.clear();
+    if (self.conv == null and self.noninteractive_result != null) return .success;
     return authResult(self.runSteps(self.scenario.post_auth_steps, &self.state));
 }
 

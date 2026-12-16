@@ -14,6 +14,7 @@ process: ProcessContext,
 options: Options,
 client: Endpoint = undefined,
 server: Endpoint = undefined,
+autologin_codec: AutologinCodec = undefined,
 thread: ?std.Thread = null,
 shutdown: std.Io.Event = .unset,
 
@@ -32,6 +33,14 @@ pub const Options = struct {
     preview: Scenario = .{},
     capabilities: ipc.Capabilities = .{ .custom_sessions = .{ .x11 = build_options.x11_support } },
     desktop_sessions: []const ipc.DesktopSession = &.{},
+    autologin: ?Autologin = null,
+};
+
+pub const Autologin = struct {
+    user: [:0]const u8,
+    session: ipc.SessionRequest,
+    timeout_seconds: u16 = 0,
+    result: ipc.AuthResult = .success,
 };
 
 const Endpoint = struct {
@@ -53,7 +62,7 @@ const Endpoint = struct {
     }
 };
 
-/// Scenario data, desktop sessions, and codecs are borrowed until deinit.
+/// Scenario data, sessions, autologin settings, and codecs are borrowed until deinit.
 pub fn init(process: ProcessContext, opts: Options) Preview {
     return .{ .process = process, .options = opts };
 }
@@ -78,11 +87,17 @@ pub fn connect(self: *Preview) !*ipc.Connection {
         errdefer fds.parent.close(io);
         errdefer fds.child.close(io);
 
-        const codecs = self.options.codecs orelse Codecs{
+        var codecs = self.options.codecs orelse Codecs{
             .greeter = &ipc.cbor.interface,
             .daemon = &ipc.cbor.interface,
         };
-        self.client.init(io, fds.child, codecs.greeter, self.options.capabilities);
+        var capabilities = self.options.capabilities;
+        capabilities.autologin = self.options.autologin != null;
+        if (self.options.autologin) |settings| {
+            self.autologin_codec = .{ .inner = codecs.daemon, .settings = settings };
+            codecs.daemon = &self.autologin_codec.interface;
+        }
+        self.client.init(io, fds.child, codecs.greeter, capabilities);
         self.server.init(io, fds.parent, codecs.daemon, .{});
         self.shutdown.reset();
         self.thread = try std.Thread.spawn(.{}, ipcThreadMain, .{self});
@@ -111,6 +126,10 @@ fn run(self: *Preview) !void {
     const options = self.options;
     var mock = Mock.init(allocator, io, .{
         .scenario = options.preview,
+        .noninteractive_result = if (options.autologin) |settings| switch (settings.result) {
+            .success => .success,
+            .rejected => .rejected,
+        } else null,
         .shutdown = &self.shutdown,
     });
     defer mock.deinit();
@@ -125,6 +144,11 @@ fn run(self: *Preview) !void {
             options.desktop_sessions
         else
             null,
+        .autologin = if (options.autologin) |settings| .{
+            .username = settings.user,
+            .service_name = "preview-autologin",
+            .authenticate = true,
+        } else null,
     });
     defer login.deinit();
     var request = (login.nextSession() catch |err| switch (err) {
@@ -134,6 +158,69 @@ fn run(self: *Preview) !void {
     defer request.env.deinit();
     try connection.writeEvent(io, &.session_accepted);
 }
+
+const AutologinCodec = struct {
+    interface: ipc.Codec = .{ .vtable = &.{ .readEvent = readEvent, .writeEvent = writeEvent } },
+    inner: *ipc.Codec,
+    settings: Autologin,
+    state: State = .available,
+
+    const State = enum { available, pending, authenticating, authenticated, unavailable };
+
+    fn readEvent(
+        codec: *ipc.Codec,
+        reader: *std.Io.Reader,
+        writer: *std.Io.Writer,
+        allocator: std.mem.Allocator,
+    ) !ipc.Event {
+        const self: *AutologinCodec = @fieldParentPtr("interface", codec);
+        while (true) {
+            const event = try self.inner.readEvent(reader, writer, allocator);
+            const reply: ipc.Event = switch (event) {
+                .get_autologin => offer: {
+                    if (self.state == .available) self.state = .pending;
+                    break :offer .{ .autologin = if (self.state == .pending) .{
+                        .user = self.settings.user,
+                        .timeout_seconds = self.settings.timeout_seconds,
+                    } else null };
+                },
+                .start_auth => |auth| start: {
+                    const next: ?State = switch (auth) {
+                        .user => if (self.state != .authenticated) .unavailable else null,
+                        .autologin => if (self.state == .pending) .authenticating else null,
+                    };
+                    self.state = next orelse break :start .{ .err = .{ .code = .invalid_request } };
+                    return event;
+                },
+                .login_cancel => {
+                    self.state = .unavailable;
+                    return event;
+                },
+                .start_session => |request| {
+                    if (request == null and self.state == .authenticated) {
+                        return .{ .start_session = self.settings.session };
+                    }
+                    return event;
+                },
+                else => return event,
+            };
+            try self.inner.writeEvent(writer, &reply);
+            try writer.flush();
+        }
+    }
+
+    fn writeEvent(codec: *ipc.Codec, writer: *std.Io.Writer, event: *const ipc.Event) !void {
+        const self: *AutologinCodec = @fieldParentPtr("interface", codec);
+        if (self.state == .authenticating) switch (event.*) {
+            .auth_result => |result| {
+                self.state = if (result == .success) .authenticated else .unavailable;
+            },
+            .err, .login_cancelled => self.state = .unavailable,
+            else => {},
+        };
+        try self.inner.writeEvent(writer, event);
+    }
+};
 
 fn shutdownSockets(self: *Preview) void {
     // Wake either endpoint before joining; storage and files remain alive until then.

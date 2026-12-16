@@ -36,3 +36,20 @@ var connector = zgsld.Connector.Preview.init(.fromInit(&init), .{
 ```
 
 Preview returns the configured list in response to `list_sessions` and sends `session_accepted` when the greeter requests a launch by an ID in that list.
+
+## Autologin
+
+Set `autologin` to preview the greeter's countdown and session selection.
+
+```zig
+var connector = zgsld.Connector.Preview.init(.fromInit(&init), .{
+    .autologin = .{
+        .user = "demo",
+        .timeout_seconds = 5,
+        .session = .{ .custom = .{ .session_type = .command, .argv = &.{"/bin/true"} } },
+    },
+});
+```
+
+Preview acknowledges the session request without launching it. Set
+`autologin.result` to `.rejected` to test fallback to manual login.
