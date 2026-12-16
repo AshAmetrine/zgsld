@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -36,6 +37,7 @@ let
   finalConfig = lib.recursiveUpdate defaultConfig cfg.settings;
 
   greeterUser = finalConfig.greeter.user;
+  pamModules = "${config.security.pam.package}/lib/security";
 in
 {
   options.services.zgsld = {
@@ -129,6 +131,44 @@ in
         startSession = true;
         setLoginUid = false;
         unixAuth = false;
+      };
+      zgsld-autologin = {
+        useDefaultRules = false;
+        rules = {
+          auth = utils.pam.autoOrderRules [
+            {
+              name = "nologin";
+              control = "requisite";
+              modulePath = "${pamModules}/pam_nologin.so";
+            }
+            {
+              name = "normal-user";
+              control = "required";
+              modulePath = "${pamModules}/pam_succeed_if.so";
+              settings.quiet = true;
+              args = lib.mkBefore [
+                "uid"
+                ">="
+                "1000"
+              ];
+            }
+            {
+              name = "permit";
+              control = "required";
+              modulePath = "${pamModules}/pam_permit.so";
+            }
+          ];
+        }
+        // lib.genAttrs [ "account" "password" "session" ] (
+          _:
+          utils.pam.autoOrderRules [
+            {
+              name = "zgsld";
+              control = "include";
+              modulePath = "zgsld";
+            }
+          ]
+        );
       };
     };
 

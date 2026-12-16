@@ -229,14 +229,17 @@ session = { custom = { session_type = "x11", argv = ["/usr/bin/startxfce4"] } }
 #### `service_name`
 
 Selects the PAM service for autologin.
-When unset, it defaults to `[session].service_name`.
 
-Example:
+- Default: `zgsld-autologin`
+- Valid values: PAM service name
 
-```toml
-[autologin]
-service_name = "zgsld-autologin"
-```
+#### `authenticate`
+
+Controls whether to run `pam_authenticate` for autologin. If the PAM service
+requires user input, autologin fails and ZGSLD starts the greeter.
+
+- Default: `true`
+- Valid values: `true`, `false`
 
 #### `timeout_seconds`
 

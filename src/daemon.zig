@@ -330,7 +330,11 @@ fn resolveAutologin(
         },
     };
 
-    return .{ .username = username, .session = resolved };
+    return .{
+        .username = username,
+        .session = resolved,
+        .authenticate = config.autologin.authenticate,
+    };
 }
 
 fn runAutologin(

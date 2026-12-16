@@ -96,8 +96,11 @@ pub const AutologinConfig = struct {
     /// Session to launch automatically.
     session: ?ipc.SessionRequest = null,
 
-    /// PAM service for autologin. Defaults to the user session service.
-    service_name: ?[:0]const u8 = null,
+    /// PAM service for autologin.
+    service_name: [:0]const u8 = "zgsld-autologin",
+
+    /// Run PAM authentication before checking account eligibility.
+    authenticate: bool = true,
 
     /// Delay before autologin. 0 for immediate start.
     timeout_seconds: u16 = 0,

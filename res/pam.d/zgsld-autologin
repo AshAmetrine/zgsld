@@ -1,0 +1,8 @@
+# Example PAM service for ZGSLD autologin.
+#
+# Install as /etc/pam.d/zgsld-autologin when enabling autologin.
+
+auth      required  pam_nologin.so
+auth      required  pam_permit.so
+account   include   login
+session   include   login

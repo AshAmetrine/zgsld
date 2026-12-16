@@ -92,6 +92,12 @@ sudo cp res/pam.d/zgsld /etc/pam.d/zgsld
 sudo cp res/pam.d/zgsld-greeter /etc/pam.d/zgsld-greeter
 ```
 
+**If you enable autologin, install its PAM policy:**
+
+```sh
+sudo cp res/pam.d/zgsld-autologin /etc/pam.d/zgsld-autologin
+```
+
 Then **install the appropriate service file for your init system** from `res/services/`.
 
 ### Configuration
