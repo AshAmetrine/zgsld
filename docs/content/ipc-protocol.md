@@ -27,6 +27,7 @@ The greeter can send `list_sessions` if the connection advertises the `desktop_s
 
 The greeter can send `get_autologin` if the connection advertises the `autologin` capability.
 It is the greeter's responsibility to wait for `timeout_seconds` before sending `start_autologin`.
+Send `null` to use the configured session, or send a [session request](#session-request).
 The greeter can send [`login_cancel`](#cancellation) to cancel the countdown.
 Sending `start_auth` also cancels any pending autologin. ZGSLD offers autologin only once per boot.
 
@@ -43,7 +44,8 @@ Sending `start_auth` also cancels any pending autologin. ZGSLD offers autologin 
 
 - `err`
 
-  ZGSLD sends this event with code `invalid_request` if the greeter sends `start_autologin` while no autologin is pending.
+  ZGSLD sends this event with code `invalid_request` if no autologin is pending or the session is invalid.
+  If the session is invalid, the greeter can send another `start_autologin` request.
 
 ### Authentication
 

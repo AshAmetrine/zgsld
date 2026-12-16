@@ -95,13 +95,9 @@ fn copyPayloads(allocator: std.mem.Allocator, event: *ipc.Event) !void {
         .auth_message => |*message| message.message = try allocator.dupe(u8, message.message),
         .auth_prompt => |*prompt| prompt.message = try allocator.dupe(u8, prompt.message),
         .auth_response => |*response| response.* = try allocator.dupe(u8, response.*),
-        .start_session => |*request| switch (request.*) {
-            .desktop => |*id| id.* = try allocator.dupe(u8, id.*),
-            .custom => |*session| {
-                const argv = try allocator.alloc([]const u8, session.argv.len);
-                for (argv, session.argv) |*arg, value| arg.* = try allocator.dupe(u8, value);
-                session.argv = argv;
-            },
+        .start_session => |*request| try copySessionRequest(allocator, request),
+        .start_autologin => |*request| if (request.*) |*value| {
+            try copySessionRequest(allocator, value);
         },
         .set_session_env => |*env| {
             env.key = try allocator.dupe(u8, env.key);
@@ -119,7 +115,17 @@ fn copyPayloads(allocator: std.mem.Allocator, event: *ipc.Event) !void {
         .list_sessions,
         .session_list_end,
         .get_autologin,
-        .start_autologin,
         => {},
+    }
+}
+
+fn copySessionRequest(allocator: std.mem.Allocator, request: *ipc.SessionRequest) !void {
+    switch (request.*) {
+        .desktop => |*id| id.* = try allocator.dupe(u8, id.*),
+        .custom => |*session| {
+            const argv = try allocator.alloc([]const u8, session.argv.len);
+            for (argv, session.argv) |*arg, value| arg.* = try allocator.dupe(u8, value);
+            session.argv = argv;
+        },
     }
 }

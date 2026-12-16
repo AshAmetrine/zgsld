@@ -44,9 +44,14 @@ const ForwardIpcCtx = struct {
     }
 };
 
-pub const Result = enum { disconnected, session_started, autologin };
+pub const Result = union(enum) {
+    disconnected,
+    session_started,
+    autologin: ?session.Resolved,
+};
 
 // All arguments are borrowed. Interrupt and join forwarding before returning.
+// The returned autologin override is allocated in autologin_arena.
 pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -56,6 +61,7 @@ pub fn run(
     shutdown: *Shutdown,
     greeter_worker_proc: *Shutdown.Worker,
     autologin_info: ?ipc.Autologin,
+    autologin_arena: std.mem.Allocator,
 ) !Result {
     var autologin_state: enum { available, pending, unavailable } =
         if (autologin_info != null) .available else .unavailable;
@@ -110,14 +116,23 @@ pub fn run(
                         break :client .disconnected;
                     continue;
                 },
-                .start_autologin => {
-                    if (autologin_state != .pending) {
-                        connection.writeEvent(io, &.{ .err = .{ .code = .invalid_request } }) catch
-                            break :client .disconnected;
-                        continue;
+                .start_autologin => |request| {
+                    accept: {
+                        if (autologin_state != .pending) break :accept;
+                        var override: ?session.Resolved = null;
+                        if (request) |target| {
+                            const resolved = sessions.resolve(io, target) catch |err| switch (err) {
+                                error.OutOfMemory, error.Canceled => return err,
+                                else => break :accept,
+                            };
+                            override = try resolved.clone(autologin_arena);
+                        }
+                        connection.writeEvent(io, &.session_accepted) catch {};
+                        break :client .{ .autologin = override };
                     }
-                    connection.writeEvent(io, &.session_accepted) catch {};
-                    break :client .autologin;
+                    connection.writeEvent(io, &.{ .err = .{ .code = .invalid_request } }) catch
+                        break :client .disconnected;
+                    continue;
                 },
                 .start_auth, .login_cancel => {
                     autologin_state = .unavailable;

@@ -195,10 +195,12 @@ fn runSessions(
                         .user = settings.username,
                         .timeout_seconds = opts.config.autologin.timeout_seconds,
                     } else null,
+                    autologin_arena.allocator(),
                 )) {
                     .disconnected => shutdown.stop(user_worker),
                     .session_started => break :blk user_worker,
-                    .autologin => {
+                    .autologin => |override| {
+                        if (override) |resolved| autologin_session.?.session = resolved;
                         shutdown.stop(user_worker);
                         shutdown.requestStop(greeter_worker, 5);
                         shutdown.waitChecked(greeter_worker) catch |err| switch (err) {

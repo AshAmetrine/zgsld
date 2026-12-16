@@ -38,7 +38,7 @@ pub const SessionInfo = struct {
     }
 };
 
-/// Payload for `start_session`.
+/// Session selection for `start_session` and `start_autologin`.
 pub const SessionRequest = union(enum) {
     desktop: []const u8,
     custom: SessionInfo,
@@ -146,7 +146,7 @@ pub const Event = union(enum) {
     session_list_end: void,
     get_autologin: void,
     autologin: ?Autologin,
-    start_autologin: void,
+    start_autologin: ?SessionRequest,
 };
 
 pub const Codec = struct {

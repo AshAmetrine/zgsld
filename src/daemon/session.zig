@@ -9,6 +9,20 @@ pub const Resolved = struct {
     info: ipc.SessionInfo,
     environment: ?[3]ipc.SessionEnvVar = null,
 
+    pub fn clone(self: Resolved, arena: std.mem.Allocator) std.mem.Allocator.Error!Resolved {
+        var copy = self;
+        const argv = try arena.alloc([]const u8, self.info.argv.len);
+        for (argv, self.info.argv) |*arg, value| arg.* = try arena.dupe(u8, value);
+        copy.info.argv = argv;
+        if (copy.environment) |*environment| {
+            for (environment) |*variable| {
+                variable.key = try arena.dupe(u8, variable.key);
+                variable.value = try arena.dupe(u8, variable.value);
+            }
+        }
+        return copy;
+    }
+
     pub fn validate(self: Resolved) !void {
         try self.info.validate(build_options.x11_support);
         if (self.environment) |environment| {
