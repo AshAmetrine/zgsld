@@ -3,6 +3,7 @@ const zbor = @import("zbor");
 const common = @import("common");
 const Config = common.Config;
 const ipc = @import("ipc");
+const Login = @import("login");
 const build_options = @import("build_options");
 const Endpoint = @import("../Endpoint.zig");
 const Resolved = @import("../session.zig").Resolved;
@@ -17,7 +18,10 @@ x11: ?Config.X11Config = null,
 session: Session,
 
 pub const Session = union(enum(u8)) {
-    user: std.Io.File,
+    user: struct {
+        socket: std.Io.File,
+        autologin: ?Login.Autologin,
+    },
     greeter: struct {
         username: [:0]const u8,
         info: ipc.SessionInfo,
@@ -27,7 +31,7 @@ pub const Session = union(enum(u8)) {
 
     pub fn inheritedFiles(self: *const Session) []const std.Io.File {
         return switch (self.*) {
-            .user => |*file| @as(*const [1]std.Io.File, @ptrCast(file)),
+            .user => |*settings| (&settings.socket)[0..1],
             .greeter => |settings| settings.launch.inherit_files,
             .autologin => &.{},
         };
@@ -127,7 +131,7 @@ pub const Received = struct {
 
     pub fn takeUserFile(self: *Received) std.Io.File {
         std.debug.assert(self.files_owned);
-        const file = self.value.session.user;
+        const file = self.value.session.user.socket;
         self.files_owned = false;
         return file;
     }

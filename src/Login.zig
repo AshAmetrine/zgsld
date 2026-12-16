@@ -21,6 +21,13 @@ pub const Options = struct {
     tty: [:0]const u8,
     custom_sessions: ?ipc.Capabilities.Custom = .{ .x11 = build_options.x11_support },
     desktop_sessions: ?[]const ipc.DesktopSession = null,
+    autologin: ?Autologin = null,
+};
+
+pub const Autologin = struct {
+    username: [:0]const u8,
+    service_name: [:0]const u8,
+    authenticate: bool,
 };
 
 pub const Request = struct {
@@ -80,48 +87,57 @@ pub fn nextSession(self: *Login) !?Request {
                 // Confirm cancellation only after credentials and attempt data are released.
                 try self.opts.connection.writeEvent(self.io, &.login_cancelled);
             },
-            .start_auth => |request| {
-                if (self.authenticated) return error.UnexpectedEvent;
-                self.conversation.failure = null;
-                const result = self.authenticate(request.user, request.locale) catch |err| {
-                    if (self.conversation.failure) |failure| {
-                        if (failure != error.OutOfMemory) return failure;
+            .start_auth => |auth| switch (auth) {
+                .user => |request| try self.startAuth(.{
+                    .username = request.user,
+                    .service_name = self.opts.service_name,
+                    .tty = self.opts.tty,
+                    .locale = request.locale,
+                    .conversation = self.conversation.interface(),
+                }, true),
+                .autologin => {
+                    const autologin = self.opts.autologin orelse {
+                        try self.opts.connection.writeEvent(self.io, &.{
+                            .err = .{ .code = .invalid_request },
+                        });
+                        continue;
+                    };
+                    if (autologin.service_name.len == 0 or
+                        std.mem.findScalar(u8, autologin.service_name, 0) != null)
+                    {
+                        try self.reportInternalError(error.InvalidAutologinService);
+                        continue;
                     }
-                    try self.reportInternalError(err);
-                    continue;
-                };
-                self.authenticated = result == .success;
-                if (!self.authenticated) self.endAttempt();
-                const reply: ipc.Event = switch (result) {
-                    .cancelled => .login_cancelled,
-                    .success => .{ .auth_result = .success },
-                    .rejected => .{ .auth_result = .rejected },
-                };
-                try self.opts.connection.writeEvent(self.io, &reply);
+                    try self.startAuth(.{
+                        .username = autologin.username,
+                        .service_name = autologin.service_name,
+                        .tty = self.opts.tty,
+                    }, autologin.authenticate);
+                },
             },
             .set_session_env => |env| {
                 if (!self.authenticated) return error.UnexpectedEvent;
                 try env.validate();
                 try self.env.put(env.key, env.value);
             },
-            .start_session => |request| {
+            .start_session => |selection| {
                 if (!self.authenticated) return error.UnexpectedEvent;
-                const accepted = switch (request) {
+                const accepted: ?ipc.SessionRequest = if (selection) |request| switch (request) {
                     .custom => |info| custom: {
-                        const capabilities = self.opts.custom_sessions orelse break :custom false;
-                        info.validate(capabilities.x11) catch break :custom false;
-                        break :custom true;
+                        const capabilities = self.opts.custom_sessions orelse break :custom null;
+                        info.validate(capabilities.x11) catch break :custom null;
+                        break :custom request;
                     },
                     .desktop => |id| for (self.opts.desktop_sessions orelse &.{}) |session| {
-                        if (std.mem.eql(u8, session.id, id)) break true;
-                    } else false,
-                };
-                if (!accepted) {
+                        if (std.mem.eql(u8, session.id, id)) break request;
+                    } else null,
+                } else null;
+                const request = accepted orelse {
                     try self.opts.connection.writeEvent(self.io, &.{
                         .err = .{ .code = .invalid_request },
                     });
                     continue;
-                }
+                };
                 const env = self.env;
                 self.env = .init(self.allocator);
                 return .{ .session = request, .env = env };
@@ -131,17 +147,40 @@ pub fn nextSession(self: *Login) !?Request {
     }
 }
 
-fn authenticate(self: *Login, username: [:0]const u8, locale: ?[:0]const u8) !Auth.Result {
+fn startAuth(self: *Login, opts: Auth.BeginOptions, run_authenticate: bool) !void {
+    if (self.authenticated) return error.UnexpectedEvent;
+    self.conversation.failure = null;
+    const result = self.authenticate(opts, run_authenticate) catch |err| outcome: {
+        if (self.conversation.failure) |failure| {
+            if (failure != error.OutOfMemory) return failure;
+        }
+        if (opts.conversation == null) switch (err) {
+            error.PromptNotExpected, error.NewAuthTokenRequired => break :outcome .rejected,
+            else => {},
+        };
+        try self.reportInternalError(err);
+        return;
+    };
+    self.authenticated = result == .success;
+    if (!self.authenticated) self.endAttempt();
+    const reply: ipc.Event = switch (result) {
+        .cancelled => if (opts.conversation == null)
+            .{ .auth_result = .rejected }
+        else
+            .login_cancelled,
+        .success => .{ .auth_result = .success },
+        .rejected => .{ .auth_result = .rejected },
+    };
+    try self.opts.connection.writeEvent(self.io, &reply);
+}
+
+fn authenticate(self: *Login, opts: Auth.BeginOptions, run_authenticate: bool) !Auth.Result {
     const backend = self.opts.auth;
-    try backend.begin(.{
-        .username = username,
-        .service_name = self.opts.service_name,
-        .tty = self.opts.tty,
-        .locale = locale,
-        .conversation = self.conversation.interface(),
-    });
-    const result = try backend.authenticate();
-    if (result != .success) return result;
+    try backend.begin(opts);
+    if (run_authenticate) {
+        const result = try backend.authenticate();
+        if (result != .success) return result;
+    }
     return backend.authorize();
 }
 
@@ -162,7 +201,7 @@ fn reportInternalError(self: *Login, err: anyerror) !void {
 test "login can retry after cancellation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const start_auth: ipc.Event = .{ .start_auth = .{ .user = "alice" } };
+    const start_auth: ipc.Event = .{ .start_auth = .{ .user = .{ .user = "alice" } } };
     const prompt: ipc.Event = .{ .auth_prompt = .{ .message = "Password: ", .echo = false } };
     const session: ipc.SessionRequest = .{
         .custom = .{ .argv = &.{"/bin/true"}, .session_type = .command },

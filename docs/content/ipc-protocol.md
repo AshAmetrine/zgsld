@@ -26,10 +26,11 @@ The greeter can send `list_sessions` if the connection advertises the `desktop_s
 ### Autologin
 
 The greeter can send `get_autologin` if the connection advertises the `autologin` capability.
-It is the greeter's responsibility to wait for `timeout_seconds` before sending `start_autologin`.
-Send `null` to use the configured session, or send a [session request](#session-request).
-The greeter can send [`login_cancel`](#cancellation) to cancel the countdown.
-Sending `start_auth` also cancels any pending autologin. ZGSLD offers autologin only once per boot.
+It is the greeter's responsibility to wait for `timeout_seconds` before sending `start_auth` with `autologin`.
+
+The greeter can send [`login_cancel`](#cancellation) to cancel the countdown. Sending `start_auth` with `user` also cancels the countdown.
+
+Once autologin authentication starts, wait for the result or send `login_cancel`.
 
 #### ZGSLD Response
 
@@ -38,18 +39,23 @@ Sending `start_auth` also cancels any pending autologin. ZGSLD offers autologin 
   ZGSLD sends the `user` and `timeout_seconds` in response to `get_autologin`.
   If autologin is unavailable, ZGSLD sends an `autologin` event with a `null` payload.
 
-- `session_accepted`
+- `auth_result`
 
-  ZGSLD accepts `start_autologin`. The greeter should exit as described under [Session Request](#session-request).
+  The result of the autologin attempt.
+  On `success`, the greeter can send a [session request](#session-request).
+  On `rejected`, the greeter can send `start_auth` with `user` for manual login.
 
 - `err`
 
-  ZGSLD sends this event with code `invalid_request` if no autologin is pending or the session is invalid.
-  If the session is invalid, the greeter can send another `start_autologin` request.
+  ZGSLD sends this event with code `invalid_request` if no autologin is pending.
+  It can send `internal_error` if autologin authentication fails internally.
 
 ### Authentication
 
-The greeter sends `start_auth` to start authentication for the supplied username.
+The greeter sends `start_auth` with one of these variants:
+
+- `user` takes a username and an optional locale.
+- `autologin` uses the configured user and takes no arguments.
 
 #### ZGSLD Response
 
@@ -83,6 +89,7 @@ After successful authentication, the greeter can optionally set environment vari
 
 After successful authentication, the greeter can send `start_session` with a desktop session ID (`desktop`) or a
 session type and argument list (`custom`), depending on the connection's capabilities.
+After successful autologin authentication, send `null` to use the configured session.
 
 #### ZGSLD Response
 
@@ -97,11 +104,13 @@ session type and argument list (`custom`), depending on the connection's capabil
   ZGSLD can respond with an `err` event with the `invalid_request` code if an invalid session is received.
 
   This can happen because:
+  - A session was requested before authentication succeeded.
+  - The request was `null` after regular authentication.
   - An X11 session was requested, when ZGSLD was not built with X11 support.
   - The session command is empty.
   - The command contains a NUL byte.
 
-  If this event is received, the greeter can attempt to start a new session again with `start_session` or send `login_cancel` to abandon the attempt.
+  If the session is invalid, the greeter can send another `start_session` request.
 
 ### Cancellation
 

@@ -181,7 +181,10 @@ Controls where the autologin countdown runs.
 
 In `daemon` mode, ZGSLD starts the session directly. With a positive timeout, it shows an interruptible countdown on the terminal first.
 
-In `greeter` mode, a supporting greeter displays the countdown and requests autologin for the configured account and session. A zero timeout still launches the greeter, which can request autologin as soon as it is ready.
+In `greeter` mode, a supporting greeter displays the countdown and requests
+authentication for the configured account. After authentication, it can use
+the configured session or select another one. A zero timeout still launches
+the greeter, which can request autologin as soon as it's ready.
 
 Example:
 
@@ -236,7 +239,7 @@ Selects the PAM service for autologin.
 #### `authenticate`
 
 Controls whether to run `pam_authenticate` for autologin. If the PAM service
-requires user input, autologin fails and ZGSLD starts the greeter.
+requires user input, autologin fails. The greeter can then offer manual login.
 
 - Default: `true`
 - Valid values: `true`, `false`

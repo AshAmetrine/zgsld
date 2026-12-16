@@ -38,7 +38,7 @@ pub const SessionInfo = struct {
     }
 };
 
-/// Session selection for `start_session` and `start_autologin`.
+/// Session selection for `start_session`.
 pub const SessionRequest = union(enum) {
     desktop: []const u8,
     custom: SessionInfo,
@@ -127,16 +127,19 @@ pub const Autologin = struct {
 };
 
 pub const Event = union(enum) {
-    start_auth: struct {
-        user: [:0]const u8,
-        locale: ?[:0]const u8 = null,
+    start_auth: union(enum) {
+        user: struct {
+            user: [:0]const u8,
+            locale: ?[:0]const u8 = null,
+        },
+        autologin: void,
     },
     auth_message: AuthMessage,
     auth_prompt: AuthPrompt,
     auth_response: AuthResponse,
     auth_result: AuthResult,
     login_cancel: void,
-    start_session: SessionRequest,
+    start_session: ?SessionRequest,
     set_session_env: SessionEnvVar,
     err: ErrorInfo,
     session_accepted: void,
@@ -146,7 +149,6 @@ pub const Event = union(enum) {
     session_list_end: void,
     get_autologin: void,
     autologin: ?Autologin,
-    start_autologin: ?SessionRequest,
 };
 
 pub const Codec = struct {

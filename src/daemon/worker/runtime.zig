@@ -69,10 +69,14 @@ fn runWorker(process: ProcessContext, worker_fd: std.posix.fd_t, auth: *Auth) !v
     };
     switch (value.session) {
         .greeter => try greeter.run(&runtime, &worker_config),
-        .user => {
+        .user => |settings| {
             // Login owns and closes its IPC file from this point onward.
             const file = worker_config.takeUserFile();
-            try login.run(&runtime, .{ .service_name = service_name, .ipc_socket = file });
+            try login.run(&runtime, .{
+                .service_name = service_name,
+                .ipc_socket = file,
+                .autologin = settings.autologin,
+            });
         },
         .autologin => |settings| try autologin.run(&runtime, service_name, settings),
     }

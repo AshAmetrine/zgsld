@@ -7,6 +7,7 @@ const Runtime = @import("Runtime.zig");
 pub const RunOpts = struct {
     service_name: [:0]const u8,
     ipc_socket: std.Io.File,
+    autologin: ?Login.Autologin,
 };
 
 pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
@@ -23,6 +24,7 @@ pub fn run(runtime: *const Runtime, opts: RunOpts) !void {
         .auth = runtime.auth,
         .service_name = opts.service_name,
         .tty = tty,
+        .autologin = opts.autologin,
     });
     // Authentication must outlive the session and all its children.
     defer {

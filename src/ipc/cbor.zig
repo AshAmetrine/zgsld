@@ -83,11 +83,14 @@ pub fn writeEvent(_: *ipc.Codec, writer: *std.Io.Writer, event: *const ipc.Event
 
 fn validate(event: *const ipc.Event) !void {
     switch (event.*) {
-        .start_auth => |auth| {
-            if (std.mem.findScalar(u8, auth.user, 0) != null) return error.InvalidPayload;
-            if (auth.locale) |locale| {
-                if (std.mem.findScalar(u8, locale, 0) != null) return error.InvalidPayload;
-            }
+        .start_auth => |auth| switch (auth) {
+            .user => |request| {
+                if (std.mem.findScalar(u8, request.user, 0) != null) return error.InvalidPayload;
+                if (request.locale) |locale| {
+                    if (std.mem.findScalar(u8, locale, 0) != null) return error.InvalidPayload;
+                }
+            },
+            .autologin => {},
         },
         .set_session_env => |variable| try variable.validate(),
         else => {},

@@ -143,7 +143,7 @@ fn runSessions(
         defer opts.config.vt.normalize(process.io) catch {};
         if (Shutdown.shutdownRequested()) return;
 
-        const session_worker: ?*Shutdown.Worker = blk: {
+        const user_worker = blk: {
             const launch = try endpoint.prepare(process.io);
             defer endpoint.close(process.io);
             const greeter_worker = try spawnWorker(
@@ -179,7 +179,13 @@ fn runSessions(
                     exe_path,
                     opts.config,
                     shutdown,
-                    .{ .user = session_socks },
+                    .{ .user = .{
+                        .sockets = session_socks,
+                        .autologin_user = if (autologin_session) |settings|
+                            settings.username
+                        else
+                            null,
+                    } },
                 );
                 errdefer shutdown.stop(user_worker);
 
@@ -192,41 +198,19 @@ fn runSessions(
                     shutdown,
                     greeter_worker,
                     if (autologin_session) |settings| .{
-                        .user = settings.username,
-                        .timeout_seconds = opts.config.autologin.timeout_seconds,
+                        .info = .{
+                            .user = settings.username,
+                            .timeout_seconds = opts.config.autologin.timeout_seconds,
+                        },
+                        .session = settings.session,
                     } else null,
-                    autologin_arena.allocator(),
                 )) {
                     .disconnected => shutdown.stop(user_worker),
                     .session_started => break :blk user_worker,
-                    .autologin => |override| {
-                        if (override) |resolved| autologin_session.?.session = resolved;
-                        shutdown.stop(user_worker);
-                        shutdown.requestStop(greeter_worker, 5);
-                        shutdown.waitChecked(greeter_worker) catch |err| switch (err) {
-                            error.WorkerError => {},
-                            else => return err,
-                        };
-                        break :blk null;
-                    },
                 }
             }
         };
-        defer autologin_session = null;
-        const user_worker = session_worker orelse {
-            if (Shutdown.shutdownRequested()) return;
-            runAutologinWorker(
-                process,
-                exe_path,
-                opts.config,
-                shutdown,
-                &autologin_arena,
-                autologin_session.?,
-            ) catch |err| {
-                log.warn("Could not start autologin: {s}; starting greeter", .{@errorName(err)});
-            };
-            continue;
-        };
+        autologin_session = null;
         _ = autologin_arena.reset(.free_all);
         defer shutdown.stop(user_worker);
         shutdown.waitChecked(user_worker) catch |err| switch (err) {
@@ -240,7 +224,10 @@ fn runSessions(
 }
 
 const WorkerOptions = union(enum) {
-    user: SocketPair,
+    user: struct {
+        sockets: SocketPair,
+        autologin_user: ?[:0]const u8,
+    },
     greeter: struct {
         launch: Endpoint.Launch,
         argv: []const []const u8,
@@ -255,9 +242,16 @@ fn spawnWorker(
     shutdown: *Shutdown,
     opts: WorkerOptions,
 ) !*Shutdown.Worker {
-    defer if (opts == .user) opts.user.child.close(process.io);
+    defer if (opts == .user) opts.user.sockets.child.close(process.io);
     const worker_config: WorkerConfig = .init(config, switch (opts) {
-        .user => |socks| .{ .user = socks.child },
+        .user => |settings| .{ .user = .{
+            .socket = settings.sockets.child,
+            .autologin = if (settings.autologin_user) |username| .{
+                .username = username,
+                .service_name = config.autologin.service_name,
+                .authenticate = config.autologin.authenticate,
+            } else null,
+        } },
         .greeter => |greeter| .{ .greeter = .{
             .username = config.greeter.user,
             .info = .{
@@ -287,7 +281,7 @@ fn spawnWorker(
         break :blk try shutdown.addWorker(
             proc,
             sockets.parent,
-            if (opts == .user) opts.user.parent else null,
+            if (opts == .user) opts.user.sockets.parent else null,
         );
     };
     errdefer shutdown.stop(spawned);
@@ -367,17 +361,6 @@ fn runAutologin(
         }
     }
 
-    try runAutologinWorker(process, exe_path, config, shutdown, arena, autologin_session);
-}
-
-fn runAutologinWorker(
-    process: ProcessContext,
-    exe_path: []const u8,
-    config: Config,
-    shutdown: *Shutdown,
-    arena: *std.heap.ArenaAllocator,
-    autologin_session: WorkerConfig.Autologin,
-) !void {
     const autologin_proc = blk: {
         defer _ = arena.reset(.free_all);
         if (Shutdown.shutdownRequested()) return;

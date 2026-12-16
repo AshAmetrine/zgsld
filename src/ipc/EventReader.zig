@@ -88,16 +88,25 @@ fn readOne(self: *EventReader) !void {
 
 fn copyPayloads(allocator: std.mem.Allocator, event: *ipc.Event) !void {
     switch (event.*) {
-        .start_auth => |*auth| {
-            auth.user = try allocator.dupeSentinel(u8, auth.user, 0);
-            if (auth.locale) |locale| auth.locale = try allocator.dupeSentinel(u8, locale, 0);
+        .start_auth => |*auth| switch (auth.*) {
+            .user => |*request| {
+                request.user = try allocator.dupeSentinel(u8, request.user, 0);
+                if (request.locale) |locale| {
+                    request.locale = try allocator.dupeSentinel(u8, locale, 0);
+                }
+            },
+            .autologin => {},
         },
         .auth_message => |*message| message.message = try allocator.dupe(u8, message.message),
         .auth_prompt => |*prompt| prompt.message = try allocator.dupe(u8, prompt.message),
         .auth_response => |*response| response.* = try allocator.dupe(u8, response.*),
-        .start_session => |*request| try copySessionRequest(allocator, request),
-        .start_autologin => |*request| if (request.*) |*value| {
-            try copySessionRequest(allocator, value);
+        .start_session => |*request| if (request.*) |*value| switch (value.*) {
+            .desktop => |*id| id.* = try allocator.dupe(u8, id.*),
+            .custom => |*session| {
+                const argv = try allocator.alloc([]const u8, session.argv.len);
+                for (argv, session.argv) |*arg, data| arg.* = try allocator.dupe(u8, data);
+                session.argv = argv;
+            },
         },
         .set_session_env => |*env| {
             env.key = try allocator.dupe(u8, env.key);
@@ -116,16 +125,5 @@ fn copyPayloads(allocator: std.mem.Allocator, event: *ipc.Event) !void {
         .session_list_end,
         .get_autologin,
         => {},
-    }
-}
-
-fn copySessionRequest(allocator: std.mem.Allocator, request: *ipc.SessionRequest) !void {
-    switch (request.*) {
-        .desktop => |*id| id.* = try allocator.dupe(u8, id.*),
-        .custom => |*session| {
-            const argv = try allocator.alloc([]const u8, session.argv.len);
-            for (argv, session.argv) |*arg, value| arg.* = try allocator.dupe(u8, value);
-            session.argv = argv;
-        },
     }
 }

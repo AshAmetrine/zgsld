@@ -5,31 +5,60 @@ const Config = @import("common").Config;
 const session = @import("session.zig");
 const autologin = @import("autologin.zig");
 
+const AuthState = enum {
+    idle,
+    user_authenticated,
+    autologin_authenticating,
+    autologin_authenticated,
+    autologin_cancelling,
+
+    fn allowsSession(self: AuthState, request: ?ipc.SessionRequest) bool {
+        return switch (self) {
+            .user_authenticated => request != null,
+            .autologin_authenticated => true,
+            .idle, .autologin_authenticating, .autologin_cancelling => false,
+        };
+    }
+};
+
 const ForwardIpcCtx = struct {
     io: std.Io,
     allocator: std.mem.Allocator,
     src: *ipc.Connection,
     connection: *ipc.Connection,
     mutex: std.Io.Mutex = .init,
-    authenticated: bool = false,
+    auth_state: AuthState = .idle,
     stopping: bool = false,
     failure: ?union(enum) { worker: anyerror, client: anyerror } = null,
 
     fn acceptSession(
         self: *ForwardIpcCtx,
         sessions: *session.Cache,
-        request: ipc.SessionRequest,
+        request: ?ipc.SessionRequest,
+        configured_session: ?session.Resolved,
     ) !?session.Resolved {
         {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
-            if (!self.authenticated or self.failure != null) return error.UnexpectedEvent;
+            if (self.failure != null) return error.UnexpectedEvent;
+            if (!self.auth_state.allowsSession(request)) {
+                try self.connection.writeEvent(self.io, &.{ .err = .{ .code = .invalid_request } });
+                return null;
+            }
         }
-        const result = sessions.resolve(self.io, request);
+        const result: anyerror!session.Resolved = if (request) |selection|
+            sessions.resolve(self.io, selection)
+        else fallback: {
+            const resolved = configured_session orelse break :fallback error.InvalidSession;
+            resolved.validateForIpc() catch |err| break :fallback err;
+            break :fallback resolved;
+        };
 
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        if (!self.authenticated or self.failure != null) return error.UnexpectedEvent;
+        if (!self.auth_state.allowsSession(request) or self.failure != null) {
+            return error.UnexpectedEvent;
+        }
         const resolved = result catch |err| switch (err) {
             error.OutOfMemory, error.Canceled => return err,
             else => {
@@ -38,20 +67,20 @@ const ForwardIpcCtx = struct {
             },
         };
         // Commit the handoff before replying. Losing the reply must not undo it.
-        self.authenticated = false;
+        self.auth_state = .idle;
         self.connection.writeEvent(self.io, &.session_accepted) catch {};
         return resolved;
     }
 };
 
-pub const Result = union(enum) {
-    disconnected,
-    session_started,
-    autologin: ?session.Resolved,
+pub const Result = enum { disconnected, session_started };
+
+pub const Autologin = struct {
+    info: ipc.Autologin,
+    session: session.Resolved,
 };
 
 // All arguments are borrowed. Interrupt and join forwarding before returning.
-// The returned autologin override is allocated in autologin_arena.
 pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -60,11 +89,10 @@ pub fn run(
     worker_conn: *ipc.Connection,
     shutdown: *Shutdown,
     greeter_worker_proc: *Shutdown.Worker,
-    autologin_info: ?ipc.Autologin,
-    autologin_arena: std.mem.Allocator,
+    autologin_offer: ?Autologin,
 ) !Result {
     var autologin_state: enum { available, pending, unavailable } =
-        if (autologin_info != null) .available else .unavailable;
+        if (autologin_offer != null) .available else .unavailable;
     var worker_to_greeter = ForwardIpcCtx{
         .io = io,
         .allocator = allocator,
@@ -111,39 +139,50 @@ pub fn run(
                     if (autologin_state == .available) {
                         autologin_state = if (autologin.createMarker(io)) .pending else .unavailable;
                     }
-                    const info = if (autologin_state == .pending) autologin_info else null;
+                    const info = if (autologin_state == .pending) autologin_offer.?.info else null;
                     connection.writeEvent(io, &.{ .autologin = info }) catch
                         break :client .disconnected;
                     continue;
                 },
-                .start_autologin => |request| {
-                    accept: {
-                        if (autologin_state != .pending) break :accept;
-                        var override: ?session.Resolved = null;
-                        if (request) |target| {
-                            const resolved = sessions.resolve(io, target) catch |err| switch (err) {
-                                error.OutOfMemory, error.Canceled => return err,
-                                else => break :accept,
-                            };
-                            override = try resolved.clone(autologin_arena);
-                        }
-                        connection.writeEvent(io, &.session_accepted) catch {};
-                        break :client .{ .autologin = override };
+                .start_auth => |auth| {
+                    worker_to_greeter.mutex.lockUncancelable(io);
+                    defer worker_to_greeter.mutex.unlock(io);
+                    const allowed = switch (auth) {
+                        .user => switch (worker_to_greeter.auth_state) {
+                            .idle, .user_authenticated => true,
+                            else => false,
+                        },
+                        .autologin => autologin_state == .pending,
+                    };
+                    if (!allowed) {
+                        connection.writeEvent(io, &.{
+                            .err = .{ .code = .invalid_request },
+                        }) catch break :client .disconnected;
+                        continue;
                     }
-                    connection.writeEvent(io, &.{ .err = .{ .code = .invalid_request } }) catch
-                        break :client .disconnected;
-                    continue;
+                    autologin_state = .unavailable;
+                    worker_to_greeter.auth_state = switch (auth) {
+                        .user => .idle,
+                        .autologin => .autologin_authenticating,
+                    };
                 },
-                .start_auth, .login_cancel => {
+                .login_cancel => {
                     autologin_state = .unavailable;
                     worker_to_greeter.mutex.lockUncancelable(io);
-                    worker_to_greeter.authenticated = false;
-                    worker_to_greeter.mutex.unlock(io);
+                    defer worker_to_greeter.mutex.unlock(io);
+                    worker_to_greeter.auth_state = switch (worker_to_greeter.auth_state) {
+                        .idle, .user_authenticated => .idle,
+                        .autologin_authenticating,
+                        .autologin_authenticated,
+                        => .autologin_cancelling,
+                        .autologin_cancelling => continue,
+                    };
                 },
                 .start_session => |request| {
                     const resolved = worker_to_greeter.acceptSession(
                         &sessions,
                         request,
+                        if (autologin_offer) |offer| offer.session else null,
                     ) catch |err| switch (err) {
                         error.OutOfMemory => return err,
                         else => break :client .disconnected,
@@ -210,9 +249,20 @@ fn forwardIpcThread(ctx: *ForwardIpcCtx) void {
             return;
         };
 
+        // PAM may finish before the worker reads login_cancel.
+        if (ctx.auth_state == .autologin_cancelling and (event == .auth_result or event == .err)) {
+            continue;
+        }
         switch (event) {
-            .auth_result => |result| ctx.authenticated = result == .success,
-            .err, .login_cancelled => ctx.authenticated = false,
+            .auth_result => |result| ctx.auth_state = switch (result) {
+                .success => switch (ctx.auth_state) {
+                    .idle, .user_authenticated => .user_authenticated,
+                    .autologin_authenticating, .autologin_authenticated => .autologin_authenticated,
+                    .autologin_cancelling => unreachable,
+                },
+                .rejected => .idle,
+            },
+            .err, .login_cancelled => ctx.auth_state = .idle,
             else => {},
         }
         ctx.connection.writeEvent(ctx.io, &event) catch |err| {
