@@ -4,7 +4,7 @@ const exec = @import("exec.zig");
 const tty = @import("tty.zig");
 const env_mod = @import("env.zig");
 const build_options = @import("build_options");
-const XServer = if (build_options.x11_support) @import("XServer.zig");
+const XServer = @import("XServer.zig");
 const utils = @import("user.zig");
 const signals = @import("signals.zig");
 const Auth = @import("auth");
@@ -153,7 +153,7 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
     // Clear the terminal before starting a greeter/user session.
     tty_file.writeStreamingAll(self.io, "\x1b[2J\x1b[H") catch {};
 
-    var xserver: if (build_options.x11_support) ?XServer else void =
+    var xserver: ?XServer =
         if (build_options.x11_support and session_type == .x11)
             try XServer.spawn(self.allocator, .{
                 .io = self.io,
@@ -165,9 +165,8 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
                 .user = user_info,
                 .groups = groups,
             })
-        else if (build_options.x11_support)
-            null
-        else {};
+        else
+            null;
     defer if (build_options.x11_support) cleanup: {
         const server = if (xserver) |*server| server else break :cleanup;
         // Let Xorg restore the foreground VT before checking it.

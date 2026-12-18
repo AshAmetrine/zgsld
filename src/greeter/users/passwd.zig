@@ -126,7 +126,7 @@ fn userFromPwd(io: std.Io, allocator: std.mem.Allocator, pwd: *const std.c.passw
 
     const display_name = blk: {
         if (pwd.gecos) |gecos| {
-            const name = std.mem.sliceTo(std.mem.span(gecos), ',');
+            const name = std.mem.sliceTo(gecos, ',');
             if (name.len != 0) break :blk try allocator.dupe(u8, name);
         }
         break :blk username;

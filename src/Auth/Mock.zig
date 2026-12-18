@@ -252,15 +252,14 @@ fn runSteps(self: *const Mock, steps: []const Step, state: *StepState) !bool {
         },
         .retry_block => |retry| {
             if (retry.attempts == 0) return error.InvalidPreviewConfiguration;
-            for (0..retry.attempts) |attempt| {
+            for (0..retry.attempts) |_| {
                 var attempt_state = state.*;
                 defer std.crypto.secureZero(u8, &attempt_state.previous_response_buf);
                 if (try self.runSteps(retry.steps, &attempt_state)) {
                     state.* = attempt_state;
                     break;
                 }
-                if (attempt + 1 == retry.attempts) return false;
-            }
+            } else return false;
         },
     };
     return true;

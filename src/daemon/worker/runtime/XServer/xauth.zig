@@ -145,7 +145,7 @@ fn createUniqueXauthFile(
         };
         errdefer {
             file.close(io);
-            std.Io.Dir.deleteFileAbsolute(io, xauthority) catch {};
+            xauth_dir.dir.deleteFile(io, file_name) catch {};
         }
         try file.setOwner(io, uid, gid);
         return .{
@@ -165,12 +165,9 @@ fn ensureOwnedDirAt(
     uid: std.posix.uid_t,
     gid: std.posix.gid_t,
 ) !std.Io.Dir {
-    const created = blk: {
-        parent.createDir(io, name, permissions) catch |err| switch (err) {
-            error.PathAlreadyExists => break :blk false,
-            else => return err,
-        };
-        break :blk true;
+    const created = if (parent.createDir(io, name, permissions)) true else |err| switch (err) {
+        error.PathAlreadyExists => false,
+        else => return err,
     };
 
     var dir = try parent.openDir(io, name, .{ .follow_symlinks = false, .iterate = true });

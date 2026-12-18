@@ -71,8 +71,7 @@ pub fn wait(
         };
         if (count == 0) return error.InvalidDisplayResponse;
         used += count;
-        if (used > expected.len) return error.InvalidDisplayResponse;
-        if (!std.mem.eql(u8, response[0..used], expected[0..used])) {
+        if (!std.mem.startsWith(u8, expected, response[0..used])) {
             return error.InvalidDisplayResponse;
         }
         if (used == expected.len) return;
