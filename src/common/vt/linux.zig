@@ -1,6 +1,6 @@
 const std = @import("std");
 const c = @import("c");
-const waitForActiveVt = @import("../vt.zig").waitForActiveVt;
+const vt = @import("../vt.zig");
 
 pub fn openVtControlDevice(io: std.Io) !std.Io.File {
     return std.Io.Dir.openFileAbsolute(io, "/dev/tty0", .{ .mode = .read_write });
@@ -19,7 +19,7 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
     const status = c.ioctl(console.handle, c.VT_SETACTIVATE, &setactivate);
     if (status != 0) return error.FailedToActivateTty;
 
-    try waitForActiveVt(console.handle, vt_num);
+    try vt.waitForActiveVt(console.handle, vt_num);
 }
 
 pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
@@ -36,6 +36,17 @@ pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
 pub fn queryActiveTtyNumber(tty_fd: std.posix.fd_t) !u8 {
     const state = try queryTtyState(tty_fd);
     return std.math.cast(u8, state.v_active) orelse error.InvalidTty;
+}
+
+pub fn readActiveTtyNumber(io: std.Io) !u8 {
+    var buf: [16]u8 = undefined;
+    const value = try std.Io.Dir.cwd().readFile(io, "/sys/class/tty/tty0/active", &buf);
+    return parseActiveTtyNumber(value);
+}
+
+fn parseActiveTtyNumber(value: []const u8) !u8 {
+    const suffix = std.mem.cutPrefix(u8, value, "tty") orelse return error.InvalidTty;
+    return vt.parseVtNumber(std.mem.trimEnd(u8, suffix, "\n"));
 }
 
 pub fn queryFreeTtyNumber(_: std.mem.Allocator, io: std.Io, minimum: u8) !u8 {

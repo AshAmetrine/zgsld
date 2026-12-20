@@ -9,6 +9,7 @@ pub const ipc = @import("ipc");
 pub const desktop = common.desktop;
 pub const embedded = @import("greeter/embedded.zig");
 pub const users = @import("greeter/users.zig");
+pub const vt = @import("greeter/vt.zig");
 
 test {
     _ = users;

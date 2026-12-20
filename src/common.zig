@@ -5,6 +5,7 @@ pub const SocketPair = @import("common/SocketPair.zig");
 pub const ProcessContext = @import("common/ProcessContext.zig");
 pub const Worker = @import("common/Worker.zig");
 pub const desktop = @import("common/desktop.zig");
+pub const vt = @import("common/vt.zig");
 
 test {
     _ = Config.Vt;

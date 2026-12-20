@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
 
-const platform = switch (builtin.os.tag) {
+pub const platform = switch (builtin.os.tag) {
     .linux => @import("vt/linux.zig"),
     .freebsd => @import("vt/freebsd.zig"),
     else => @compileError("Unsupported platform"),
@@ -15,6 +15,15 @@ extern "c" fn ttyname_r(fd: std.posix.fd_t, buf: [*]u8, buflen: usize) c_int;
 // std.c.ioctl definition expects request to be c_int
 // but for glibc/BSD, it should be c_ulong, so we use c.ioctl instead
 
+pub fn parseVtNumber(value: []const u8) !u8 {
+    for (value) |byte| {
+        if (!std.ascii.isDigit(byte)) return error.InvalidTty;
+    }
+    const number = std.fmt.parseUnsigned(u8, value, 10) catch return error.InvalidTty;
+    if (number == 0) return error.InvalidTty;
+    return number;
+}
+
 pub const Vt = union(enum) {
     unmanaged,
     current,
@@ -25,7 +34,7 @@ pub const Vt = union(enum) {
         if (trimmed.len == 0 or std.mem.eql(u8, trimmed, "current")) return .current;
         if (std.mem.eql(u8, trimmed, "unmanaged")) return .unmanaged;
 
-        const number = try std.fmt.parseInt(u8, trimmed, 10);
+        const number = try std.fmt.parseUnsigned(u8, trimmed, 10);
         if (number == 0) return error.InvalidTty;
         return .{ .number = number };
     }
@@ -300,7 +309,7 @@ test "Vt.parse accepts valid strings" {
 
 test "Vt.parse rejects invalid numbers" {
     try std.testing.expectError(error.InvalidTty, Vt.parse("0"));
-    try std.testing.expectError(error.Overflow, Vt.parse("-1"));
+    try std.testing.expectError(error.InvalidCharacter, Vt.parse("-1"));
     try std.testing.expectError(error.Overflow, Vt.parse("256"));
     try std.testing.expectError(error.InvalidCharacter, Vt.parse("abc"));
 }
