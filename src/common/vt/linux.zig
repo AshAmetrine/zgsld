@@ -1,6 +1,7 @@
 const std = @import("std");
 const c = @import("c");
 const vt = @import("../vt.zig");
+const linux = std.os.linux;
 
 pub fn openVtControlDevice(io: std.Io) !std.Io.File {
     return std.Io.Dir.openFileAbsolute(io, "/dev/tty0", .{ .mode = .read_write });
@@ -16,7 +17,7 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
     var setactivate = std.mem.zeroes(c.struct_vt_setactivate);
     setactivate.console = vt_num;
     setactivate.mode.mode = c.VT_AUTO;
-    const status = c.ioctl(console.handle, c.VT_SETACTIVATE, &setactivate);
+    const status = linux.ioctl(console.handle, c.VT_SETACTIVATE, @intFromPtr(&setactivate));
     if (status != 0) return error.FailedToActivateTty;
 
     try vt.waitForActiveVt(console.handle, vt_num);
@@ -24,7 +25,8 @@ pub fn activate(io: std.Io, vt_num: u8) !void {
 
 pub fn queryCurrentTtyNumber(tty_fd: std.posix.fd_t) !u8 {
     var device: c_uint = undefined;
-    if (c.ioctl(tty_fd, c.TIOCGDEV, &device) != 0) return error.FailedToGetTtyDevice;
+    if (linux.ioctl(tty_fd, linux.T.IOCGDEV, @intFromPtr(&device)) != 0)
+        return error.FailedToGetTtyDevice;
 
     const number = c.minor(device);
     if (c.major(device) != c.TTY_MAJOR or number == 0 or number > c.MAX_NR_CONSOLES) {
@@ -54,7 +56,7 @@ pub fn queryFreeTtyNumber(_: std.mem.Allocator, io: std.Io, minimum: u8) !u8 {
     defer console.close(io);
 
     var number: c_int = undefined;
-    if (c.ioctl(console.handle, c.VT_OPENQRY, &number) != 0)
+    if (linux.ioctl(console.handle, c.VT_OPENQRY, @intFromPtr(&number)) != 0)
         return error.FailedToQueryFreeTty;
     if (number == -1) return error.NoAvailableVt;
     if (number == 0) return error.InvalidTty;
@@ -78,7 +80,7 @@ fn queryFreeTtyFromState(tty_fd: std.posix.fd_t, minimum: u8) !u8 {
 
 fn queryTtyState(tty_fd: std.posix.fd_t) !c.struct_vt_stat {
     var state = std.mem.zeroes(c.struct_vt_stat);
-    const status = c.ioctl(tty_fd, c.VT_GETSTATE, &state);
+    const status = linux.ioctl(tty_fd, c.VT_GETSTATE, @intFromPtr(&state));
     if (status != 0) return error.FailedToGetTtyState;
     return state;
 }
@@ -99,6 +101,6 @@ pub fn getTtyDevicePath(buf: *[std.Io.Dir.max_path_bytes]u8, target_vt: u8) ![:0
 }
 
 pub fn setTextMode(fd: std.posix.fd_t) !void {
-    const status = c.ioctl(fd, c.KDSETMODE, @as(c_int, c.KD_TEXT));
+    const status = linux.ioctl(fd, c.KDSETMODE, c.KD_TEXT);
     if (status != 0) return error.FailedToSetTextMode;
 }
