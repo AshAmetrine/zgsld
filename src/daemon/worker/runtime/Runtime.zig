@@ -200,7 +200,7 @@ pub fn runSession(self: *const Runtime, opts: SessionOptions) !void {
         .groups = groups,
         .home_dir = home,
         .tty_file = tty_file,
-        .stderr = if (opts.class == .greeter) .inherit else .tty,
+        .class = opts.class,
         .inherit_files = inherited_files,
     });
     defer self.worker_conn.stop(&child, .process);
@@ -288,13 +288,14 @@ const SessionCommandOpts = struct {
     home_dir: [:0]const u8,
     environ: std.process.Environ.PosixBlock,
     tty_file: std.Io.File,
-    stderr: tty.StderrMode,
+    class: SessionClass,
     inherit_files: []const std.Io.File = &.{},
 };
 
 fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.process.Child {
     return try self.worker_conn.fork(.terminate, .process) orelse {
-        tty.redirectStdioToTty(opts.tty_file.handle, opts.stderr) catch std.c._exit(1);
+        const stderr: tty.StderrMode = if (opts.class == .greeter) .inherit else .tty;
+        tty.redirectStdioToTty(opts.tty_file.handle, stderr) catch std.c._exit(1);
         if (opts.tty_file.handle > 2) _ = std.c.close(opts.tty_file.handle);
         for (opts.inherit_files) |file| {
             const flags = std.c.fcntl(file.handle, std.posix.F.GETFD, @as(c_int, 0));
@@ -305,7 +306,11 @@ fn runSessionCommand(self: *const Runtime, opts: SessionCommandOpts) !std.proces
             }
         }
         utils.dropPrivileges(opts.user_info, opts.groups) catch std.c._exit(1);
-        if (std.c.chdir(opts.home_dir) != 0) std.c._exit(1);
+        switch (std.c.errno(std.c.chdir(opts.home_dir))) {
+            .SUCCESS => {},
+            .NOENT => if (opts.class != .greeter or std.c.chdir("/") != 0) std.c._exit(1),
+            else => std.c._exit(1),
+        }
         exec.run(opts.argv, opts.environ);
     };
 }
