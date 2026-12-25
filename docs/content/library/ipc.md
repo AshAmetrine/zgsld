@@ -19,10 +19,10 @@ const zgsld = b.dependency("zgsld", .{
 });
 ```
 
-Add the ipc module as an import:
+The greeter and daemon modules both export `ipc`. Use `greeter` for connectors and `daemon` for endpoints.
 
 ```zig
-exe.root_module.addImport("zgsld-ipc", zgsld.module("ipc"));
+exe.root_module.addImport("zgsld-greeter", zgsld.module("greeter"));
 ```
 
 ## Example
@@ -36,7 +36,7 @@ Returned event data remains valid until the next read or close.
 
 ```zig
 const std = @import("std");
-const ipc = @import("zgsld-ipc");
+const ipc = @import("zgsld-greeter").ipc;
 
 pub var interface: ipc.Codec = .{
     .vtable = &.{

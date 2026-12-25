@@ -64,7 +64,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
     });
-    const ipc_mod = b.addModule("ipc", .{
+    const ipc_mod = b.createModule(.{
         .root_source_file = b.path("src/ipc.zig"),
         .target = target,
         .optimize = optimize,
@@ -153,7 +153,6 @@ pub fn build(b: *std.Build) !void {
         .imports = &.{
             .{ .name = "greeter", .module = docs_greeter },
             .{ .name = "daemon", .module = docs_daemon },
-            .{ .name = "ipc", .module = ipc_mod },
         },
     });
 

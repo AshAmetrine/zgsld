@@ -11,8 +11,6 @@
 
 zigPackage {
   pname = "zgsld";
-  version = "0.2.1";
-
   src = lib.cleanSource ../.;
   nativeBuildInputs = [
     autoPatchelfHook

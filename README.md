@@ -146,14 +146,6 @@ See [Building a daemon](docs/content/library/daemon.md) for setup and [Writing a
 exe.root_module.addImport("zgsld", zgsld.module("daemon"));
 ```
 
-#### IPC
-
-Use this module to implement a custom IPC connection or [codec](docs/content/library/ipc.md).
-
-```zig
-exe.root_module.addImport("zgsld-ipc", zgsld.module("ipc"));
-```
-
 ### Build options
 
 | Option         | Default | Modules         | Description                                       |
