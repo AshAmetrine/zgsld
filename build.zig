@@ -2,9 +2,6 @@ const std = @import("std");
 const build_zon = @import("build.zig.zon");
 
 pub fn build(b: *std.Build) !void {
-    const sem_ver = try std.SemanticVersion.parse(build_zon.version);
-    const version_str = try getVersionStr(b, "zgsld", sem_ver);
-
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -38,7 +35,6 @@ pub fn build(b: *std.Build) !void {
     const build_options = b.addOptions();
     build_options.addOption(bool, "embed_daemon", embed_daemon);
     build_options.addOption(bool, "native_auth", native_auth);
-    build_options.addOption([]const u8, "version", version_str);
     build_options.addOption(
         [:0]const u8,
         "service_name",
@@ -190,6 +186,10 @@ pub fn build(b: *std.Build) !void {
 
     // ZGSLD CLI
     if (!b.isRoot()) return;
+
+    const sem_ver = try std.SemanticVersion.parse(build_zon.version);
+    const version_str = try getVersionStr(b, "zgsld", sem_ver);
+    build_options.addOption([]const u8, "version", version_str);
 
     const man_pages = b.option(
         enum { auto, enabled, disabled },
