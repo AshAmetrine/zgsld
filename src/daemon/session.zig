@@ -206,7 +206,7 @@ fn findDesktop(
         };
         const path = try std.Io.Dir.path.join(gpa, &.{ cwd, directory.path, filename });
         defer gpa.free(path);
-        const entry = Entry.parseFile(gpa, arena, io, path) catch |err| switch (err) {
+        const entry = Entry.parseFile(arena, io, path) catch |err| switch (err) {
             error.FileNotFound => continue,
             else => return err,
         };

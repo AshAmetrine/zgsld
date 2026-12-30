@@ -14,15 +14,20 @@ const fields = std.StaticStringMap(EntryField).initComptime(.{
 });
 
 pub fn parseFile(
-    gpa: std.mem.Allocator,
-    arena: std.mem.Allocator,
+    allocator: std.mem.Allocator,
     io: std.Io,
     path: []const u8,
 ) !Entry {
-    const text = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(64 * 1024));
-    defer gpa.free(text);
-    var reader = std.Io.Reader.fixed(text);
-    return parse(arena, &reader, path);
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+
+    var buf: [4096]u8 = undefined;
+    var reader = file.reader(io, &buf);
+
+    return parse(allocator, &reader.interface, path) catch |err| switch (err) {
+        error.ReadFailed => return reader.err.?,
+        else => return err,
+    };
 }
 
 fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader, path: []const u8) !Entry {
