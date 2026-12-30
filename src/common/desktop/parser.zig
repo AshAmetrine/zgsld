@@ -89,6 +89,7 @@ fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader, path: []const u8)
     }
 
     if (entry.name.len == 0) return error.MissingName;
+    if (!std.unicode.utf8ValidateSlice(entry.name)) return error.InvalidName;
     entry.argv = try parseExec(allocator, exec, &entry, path);
     return entry;
 }
